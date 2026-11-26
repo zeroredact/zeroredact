@@ -3,16 +3,13 @@
   <head>
     <meta charset="UTF-8" />
     <!--
-      Fallback document-only CSP for local/static viewers that ignore HTTP headers.
-      NOTE: A <meta> CSP does NOT restrict dedicated Web Workers (such as pdf.worker.min.mjs).
-      Production deployments MUST serve HTTP Content-Security-Policy headers via `public/_headers`
-      (or equivalent server config) so worker scripts receive `connect-src 'none'` and `/sw.js`
-      receives `connect-src 'self'`.
+      In production builds (`vite build`), `vite.config.ts` injects the strict fallback
+      <meta http-equiv="Content-Security-Policy"> (`connect-src 'none'`, `style-src-elem 'self'`)
+      into `dist/index.html`, while `vite dev` applies a dev-safe HTTP CSP header for HMR and
+      injected styles. Production hosts MUST still serve `public/_headers` so dedicated Web
+      Workers (`pdf.worker.min.mjs`) also receive `connect-src 'none'` and `/sw.js` receives
+      `connect-src 'self'`.
     -->
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
-    />
     <meta http-equiv="x-dns-prefetch-control" content="off" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="no-referrer" />

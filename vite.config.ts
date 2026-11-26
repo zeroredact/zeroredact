@@ -5,6 +5,12 @@ import tailwindcss from '@tailwindcss/vite'
 import viteReact from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
+const DEV_HTTP_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; form-action 'none'"
+
+const PROD_META_CSP =
+  "default-src 'self'; script-src 'self'; worker-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+
 interface HeaderRule {
   pattern: string
   detach: string[]
@@ -96,32 +102,39 @@ function collectDistFiles(dir: string, prefix = ''): Array<{ url: string; fullPa
   return results
 }
 
-/**
- * 1. Injects the exact list of built static assets + a content-derived SHA-256 build version
- *    (hashing actual file contents, including `index.html` and `manifest.webmanifest`) into `dist/sw.js`.
- * 2. Applies `public/_headers` (including per-path `/sw.js` CSP override) to every response in
- *    `vite preview` so local preview & Playwright E2E enforce real HTTP CSP headers on workers and SW.
- */
-function offlineAndHeadersPlugin(): Plugin {
+/** Applies a dev-safe HTTP CSP during `vite serve` so HMR WebSockets, React Refresh, and Tailwind `<style>` tags work while blocking external origins. */
+function devCspPlugin(): Plugin {
   return {
-    name: 'zero-redact-offline-and-headers',
-    configurePreviewServer(server) {
-      const distHeaders = join(process.cwd(), 'dist', '_headers')
-      const publicHeaders = join(process.cwd(), 'public', '_headers')
-      const headersPath = existsSync(distHeaders) ? distHeaders : publicHeaders
-      const rules = existsSync(headersPath)
-        ? parseHeadersFile(readFileSync(headersPath, 'utf8'))
-        : []
-
-      server.middlewares.use((req, res, next) => {
-        const rawUrl = req.url ?? '/'
-        const pathname = rawUrl.split('?')[0] || '/'
-        const headers = resolveHeadersForPath(rules, pathname)
-        for (const [name, value] of headers) {
-          res.setHeader(name, value)
-        }
+    name: 'zero-redact-dev-csp',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((_req, res, next) => {
+        res.setHeader('Content-Security-Policy', DEV_HTTP_CSP)
         next()
       })
+    },
+  }
+}
+
+/** Injects strict fallback `<meta>` CSP into `dist/index.html` and content-hashed precache entries into `dist/sw.js`. */
+function prodBuildPlugin(): Plugin {
+  return {
+    name: 'zero-redact-prod-build',
+    apply: 'build',
+    transformIndexHtml(html) {
+      return {
+        html,
+        tags: [
+          {
+            tag: 'meta',
+            attrs: {
+              'http-equiv': 'Content-Security-Policy',
+              content: PROD_META_CSP,
+            },
+            injectTo: 'head-prepend',
+          },
+        ],
+      }
     },
     closeBundle() {
       const distDir = join(process.cwd(), 'dist')
@@ -150,9 +163,34 @@ function offlineAndHeadersPlugin(): Plugin {
   }
 }
 
+/** Applies `public/_headers` (including per-path `/sw.js` CSP override) in `vite preview` so local preview and E2E enforce production HTTP CSP headers. */
+function previewHeadersPlugin(): Plugin {
+  return {
+    name: 'zero-redact-preview-headers',
+    configurePreviewServer(server) {
+      const distHeaders = join(process.cwd(), 'dist', '_headers')
+      const publicHeaders = join(process.cwd(), 'public', '_headers')
+      const headersPath = existsSync(distHeaders) ? distHeaders : publicHeaders
+      const rules = existsSync(headersPath)
+        ? parseHeadersFile(readFileSync(headersPath, 'utf8'))
+        : []
+
+      server.middlewares.use((req, res, next) => {
+        const rawUrl = req.url ?? '/'
+        const pathname = rawUrl.split('?')[0] || '/'
+        const headers = resolveHeadersForPath(rules, pathname)
+        for (const [name, value] of headers) {
+          res.setHeader(name, value)
+        }
+        next()
+      })
+    },
+  }
+}
+
 export default defineConfig({
   server: { port: 5173 },
   preview: { port: 4173 },
   resolve: { tsconfigPaths: true },
-  plugins: [tailwindcss(), viteReact(), offlineAndHeadersPlugin()],
+  plugins: [tailwindcss(), viteReact(), devCspPlugin(), prodBuildPlugin(), previewHeadersPlugin()],
 })
