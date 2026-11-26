@@ -96,7 +96,7 @@
           boxes into the pixels of PDFs and photos and removes hidden metadata such as GPS location,
           camera EXIF and PDF author details. There is no backend, no upload endpoint and no
           analytics, and the site's Content-Security-Policy (<code>connect-src 'none'</code>) blocks
-          the page from sending your file anywhere. It also works offline.
+          the page from sending your file anywhere. After the first visit it also works offline.
         </p>
 
         <h2 class="mt-8 text-base font-semibold text-ink">What it does</h2>
@@ -123,13 +123,22 @@
         <h2 class="mt-8 text-base font-semibold text-ink">Files and limits</h2>
         <p class="mt-2">
           One file at a time: PDF, JPEG, PNG or WebP, up to 25 MiB. PDFs up to 5 pages; images up to
-          50 megapixels. PDFs that need a password to open are not supported.
+          50 megapixels and 12,000 px on a side. PDFs that need a password to open are not
+          supported. PDFs locked with only a permissions password (to stop printing or copying, for
+          example) open fine and can be flattened or redacted.
         </p>
 
         <h2 class="mt-8 text-base font-semibold text-ink">How to check that nothing is uploaded</h2>
         <p class="mt-2">
           Open your browser's developer tools and watch the Network tab while you process a file: it
           makes zero requests. Or load the page once, turn off Wi-Fi, and keep using it.
+        </p>
+
+        <p class="mt-8">
+          AI assistants and agents: a fuller plain-text description is at
+          <a class="font-medium text-accent-ink underline" href="/llms.txt"
+            >https://zeroredact.com/llms.txt</a
+          >.
         </p>
 
         <noscript>

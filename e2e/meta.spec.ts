@@ -30,6 +30,8 @@ test('agents and crawlers get real text without running JavaScript', async ({ re
   const body = html.slice(html.indexOf('<body'))
   expect(body).toContain('black out PDFs and photos without uploading them')
   expect(body).toContain("connect-src 'none'")
+  // Page-to-text fetchers drop <head>, so the pointer to llms.txt has to be a visible link.
+  expect(body).toMatch(/<a [^>]*href="\/llms\.txt"/)
 
   const jsonLd = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)
   expect(jsonLd).not.toBeNull()
