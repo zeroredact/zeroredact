@@ -23,3 +23,37 @@ test('link previews point at the live domain and a real 1200x630 image', async (
   expect(sw).toContain('__PRECACHE_MANIFEST__')
   expect(sw).not.toContain('og-image.png')
 })
+
+test('agents and crawlers get real text without running JavaScript', async ({ request }) => {
+  // Most AI fetchers read the raw HTML, so the body must describe the app before React runs.
+  const html = await (await request.get('/')).text()
+  const body = html.slice(html.indexOf('<body'))
+  expect(body).toContain('black out PDFs and photos without uploading them')
+  expect(body).toContain("connect-src 'none'")
+
+  const jsonLd = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)
+  expect(jsonLd).not.toBeNull()
+  const data = JSON.parse(jsonLd?.[1] ?? 'null')
+  expect(data['@type']).toBe('WebApplication')
+  expect(data.url).toBe('https://zeroredact.com/')
+
+  const files: Array<[string, string, string]> = [
+    ['/llms.txt', 'text/plain', '# ZeroRedact'],
+    ['/robots.txt', 'text/plain', 'Sitemap: https://zeroredact.com/sitemap.xml'],
+    ['/sitemap.xml', 'xml', '<loc>https://zeroredact.com/</loc>'],
+  ]
+  const sw = await (await request.get('/sw.js')).text()
+  for (const [path, type, text] of files) {
+    const response = await request.get(path)
+    expect(response.status(), path).toBe(200)
+    expect(response.headers()['content-type'], path).toContain(type)
+    expect(await response.text(), path).toContain(text)
+    expect(sw, path).not.toContain(`"${path}"`)
+  }
+})
+
+test('the app replaces the static summary once it loads', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByTestId('load-sample-photo')).toBeVisible()
+  await expect(page.getByText('black out PDFs and photos without uploading them')).toHaveCount(0)
+})

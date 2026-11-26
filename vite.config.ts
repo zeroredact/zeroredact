@@ -87,11 +87,15 @@ export function resolveHeadersForPath(rules: HeaderRule[], pathname: string): Ma
   return out
 }
 
+/** Only link-preview crawlers, search engines and AI agents fetch these, so keep them out of the offline download. */
+const CRAWLER_ONLY_FILES = ['og-image.png', 'robots.txt', 'sitemap.xml', 'llms.txt']
+
 function collectDistFiles(dir: string, prefix = ''): Array<{ url: string; fullPath: string }> {
   const results: Array<{ url: string; fullPath: string }> = []
   for (const entry of readdirSync(dir)) {
-    // og-image.png is only fetched by link-preview crawlers, so keep it out of the offline download.
-    if (['_headers', 'sw.js', 'og-image.png'].includes(entry) || entry.endsWith('.map')) continue
+    if (['_headers', 'sw.js', ...CRAWLER_ONLY_FILES].includes(entry) || entry.endsWith('.map')) {
+      continue
+    }
     const full = join(dir, entry)
     const rel = posix.join(prefix, entry)
     if (statSync(full).isDirectory()) {
