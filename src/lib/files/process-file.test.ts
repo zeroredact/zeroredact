@@ -1,8 +1,14 @@
+import { PDFDocument, PDFName } from 'pdf-lib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MAX_FILE_BYTES } from '~/types/files'
 import { sha256Hex } from './hash'
-import { buildOutputFileName, processFile, validateInputBytes } from './process-file'
-import { PLANTED, buildDirtyPdf, buildEncryptedPdf, buildJpeg } from './test-fixtures'
+import {
+  buildGenericFileName,
+  buildOutputFileName,
+  processFile,
+  validateInputBytes,
+} from './process-file'
+import { PLANTED, buildDirtyPdf, buildEncryptedPdf, buildJpeg, buildPng } from './test-fixtures'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -20,8 +26,26 @@ describe('sha256Hex', () => {
   })
 })
 
-describe('buildOutputFileName', () => {
-  it('formats clean and redacted stems cleanly', () => {
+describe('buildOutputFileName & buildGenericFileName', () => {
+  it('supports PII-free generic filenames, custom stems, and leading-dot sanitization', () => {
+    expect(buildGenericFileName('application/pdf', 'pixel_redact')).toBe('redacted-document.pdf')
+    expect(buildGenericFileName('application/pdf', 'flatten_clean')).toBe('flattened-document.pdf')
+    expect(buildGenericFileName('image/jpeg', 'scrub_only')).toBe('clean-photo.jpg')
+
+    expect(
+      buildOutputFileName('Jane_Doe_SSN_123-45-6789.pdf', 'application/pdf', 'pixel_redact', {
+        anonymousFileName: true,
+      }),
+    ).toBe('redacted-document.pdf')
+
+    expect(
+      buildOutputFileName('Jane_Doe_SSN_123-45-6789.pdf', 'application/pdf', 'pixel_redact', {
+        anonymousFileName: true,
+        outputStem: 'lease application.pdf',
+      }),
+    ).toBe('lease-application.pdf')
+
+    expect(buildOutputFileName('..jpg', 'image/jpeg', 'scrub_only')).toBe('photo-clean.jpg')
     expect(buildOutputFileName('IMG_4021.HEIC', 'image/jpeg', 'scrub_only')).toBe(
       'IMG_4021-clean.jpg',
     )
@@ -59,6 +83,28 @@ describe('validateInputBytes & processFile guardrails', () => {
       ok: false,
       reason: 'file_too_large',
     })
+  })
+
+  it('rejects a 14,000 x 14,000 (~784 MB RGBA) PNG pixel bomb from header bytes without calling createImageBitmap', async () => {
+    const decodeSpy = vi.fn()
+    vi.stubGlobal('createImageBitmap', decodeSpy)
+
+    const bombPng = new Uint8Array(buildPng())
+    const view = new DataView(bombPng.buffer)
+    view.setUint32(16, 14_000, false)
+    view.setUint32(20, 14_000, false)
+
+    expect(validateInputBytes(bombPng)).toMatchObject({
+      ok: false,
+      reason: 'image_too_large',
+    })
+
+    const res = await processFile(new File([bombPng], 'bomb.png', { type: 'image/png' }))
+    expect(res).toMatchObject({
+      ok: false,
+      reason: 'image_too_large',
+    })
+    expect(decodeSpy).not.toHaveBeenCalled()
   })
 
   it('rejects unsupported file types by magic bytes even if File.type lies', async () => {
@@ -106,10 +152,29 @@ describe('validateInputBytes & processFile guardrails', () => {
       reason: 'pdf_encrypted',
     })
   })
+
+  it('blocks scrub_only on PDFs with /OCProperties layers (pdf_hidden_layers)', async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false })
+    doc.addPage([200, 150])
+    const ocgRef = doc.context.register(doc.context.obj({ Type: 'OCG', Name: 'Hidden' }))
+    doc.catalog.set(
+      PDFName.of('OCProperties'),
+      doc.context.obj({ OCGs: [ocgRef], D: { OFF: [ocgRef] } }),
+    )
+    const layered = new File(
+      [new Uint8Array(await doc.save({ useObjectStreams: false }))],
+      'layered.pdf',
+      { type: 'application/pdf' },
+    )
+    expect(await processFile(layered)).toMatchObject({
+      ok: false,
+      reason: 'pdf_hidden_layers',
+    })
+  })
 })
 
 describe('processFile execution & verification', () => {
-  it('scrubs a dirty PDF in scrub_only mode, preserves vector text, and verifies clean SHA-256', async () => {
+  it('scrubs a dirty PDF in scrub_only mode, re-parses output metadata, preserves vector text, and verifies clean SHA-256', async () => {
     const dirtyBytes = await buildDirtyPdf({ pages: 2, jpegWithExif: true })
     const file = new File([dirtyBytes], 'statement.pdf', { type: 'application/pdf' })
     const result = await processFile(file)
@@ -140,7 +205,7 @@ describe('processFile execution & verification', () => {
     expect(rawText).not.toContain('Exif')
   })
 
-  it('re-encodes photos, burns redaction boxes, cleans up Safari canvas & bitmap, and verifies clean output', async () => {
+  it('re-encodes photos, burns DCT-padded redaction boxes, cleans up Safari canvas & bitmap, and verifies clean output', async () => {
     const cleanEncodedJpeg = buildJpeg()
     const fillRectCalls: Array<{ style: string; rect: [number, number, number, number] }> = []
     let closeCalled = false
@@ -179,27 +244,28 @@ describe('processFile execution & verification', () => {
       },
     })
 
-    const dirtyPhoto = new File([buildJpeg({ exif: true, comment: true })], 'id-card.jpg', {
+    const dirtyPhoto = new File([buildJpeg({ exif: true, comment: true })], 'Jane_Doe_ID_999.jpg', {
       type: 'image/jpeg',
     })
     const res = await processFile(dirtyPhoto, {
+      anonymousFileName: true,
       redactions: { 0: [{ x: 0.25, y: 0.5, w: 0.5, h: 0.25 }] },
     })
     expect(res.ok).toBe(true)
     if (!res.ok) return
 
-    expect(res.fileName).toBe('id-card-redacted.jpg')
+    expect(res.fileName).toBe('redacted-photo.jpg')
     expect(res.mode).toBe('pixel_redact')
     expect(res.redactionBoxCount).toBe(1)
     expect(res.after.inspection).toEqual({ ok: true })
     expect(res.after.textLayerStatus).toBe('not_applicable')
     expect(closeCalled).toBe(true)
-    // Safari canvas memory release in `finally`
     expect(fakeCanvas.width).toBe(0)
     expect(fakeCanvas.height).toBe(0)
+    // Includes 2px outward DCT chroma-bleed safety pad around [100, 100, 200, 50]
     expect(fillRectCalls).toEqual([
       { style: '#fff', rect: [0, 0, 400, 200] },
-      { style: '#000', rect: [100, 100, 200, 50] },
+      { style: '#000', rect: [98, 98, 204, 54] },
     ])
   })
 })

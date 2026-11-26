@@ -1,16 +1,17 @@
 import type { InspectResult } from '~/types/files'
 import { inspectImage } from './inspect-image'
 
-// Byte-level allowlist verifier and structural helpers for PDFs.
+// Byte-level allowlist verifier and stateful lexical splitter for PDFs.
 // Accepts only a single-revision, unencrypted PDF without `/ObjStm` (object streams that hide
-// dictionaries), without any forbidden metadata/action/annotation/attachment keys (decoding `#XX`
-// hex escapes), and whose embedded `/DCTDecode` JPEG streams pass `inspectImage`.
+// dictionaries), without any forbidden metadata/action/annotation/attachment/layer/GeoPDF/OPI keys
+// (decoding `#XX` hex escapes everywhere), without inline JPEG/JPX images, and whose embedded
+// `/DCTDecode` / `/DCT` JPEG streams pass `inspectImage`.
 
 const ok: InspectResult = { ok: true }
 const malformed = (detail: string): InspectResult => ({ ok: false, reason: 'malformed', detail })
 const metadata = (detail: string): InspectResult => ({ ok: false, reason: 'metadata', detail })
 
-const FORBIDDEN_NAMES = new Set([
+export const FORBIDDEN_NAMES = new Set([
   'ObjStm',
   'Encrypt',
   'Info',
@@ -40,86 +41,270 @@ const FORBIDDEN_NAMES = new Set([
   'Title',
   'Subject',
   'Keywords',
+  // Optional content layers, GeoPDF coordinates, prepress paths, alternates, and structure trees
+  'OCProperties',
+  'OC',
+  'OCGs',
+  'VP',
+  'Measure',
+  'GPTS',
+  'LPTS',
+  'PtData',
+  'OPI',
+  'Alternates',
+  'StructTreeRoot',
+  'StructParents',
+  'SpiderInfo',
 ])
 
 const NAME = /\/([^\s()<>[\]{}/%]*)/g
-const decodeName = (raw: string) =>
+export const decodePdfName = (raw: string): string =>
   raw.replace(/#([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
 
-const countOccurrences = (text: string, needle: string): number => {
-  let n = 0
-  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + needle.length)) n++
-  return n
+const decodeAllPdfNamesInText = (s: string): string =>
+  s.replace(/\/([^\s()<>[\]{}/%]*)/g, (_, body: string) => `/${decodePdfName(body)}`)
+
+const countKeywordOutsideTokens = (sanitizedText: string, keyword: string): number => {
+  const re = new RegExp(
+    `(?<![A-Za-z0-9_/${escapeRe(keyword[0] ?? '')}])${escapeRe(keyword)}(?![A-Za-z0-9_])`,
+    'g',
+  )
+  let count = 0
+  while (re.exec(sanitizedText) !== null) count++
+  return count
 }
 
-const OBJ_HEADER = /\d+\s+\d+\s+obj\b/g
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
 
-type StreamBody = { dict: string; start: number; end: number }
+const isPdfWhitespace = (ch: number): boolean =>
+  ch === 0x00 || ch === 0x09 || ch === 0x0a || ch === 0x0c || ch === 0x0d || ch === 0x20
 
-/** Splits a Latin-1 decoded PDF into outside-stream segments and raw stream ranges. */
-function splitPdfStreams(text: string): { segments: string[]; streams: StreamBody[] } | null {
+const isPdfDelimiter = (ch: number): boolean =>
+  isPdfWhitespace(ch) ||
+  ch === 0x28 || // (
+  ch === 0x29 || // )
+  ch === 0x3c || // <
+  ch === 0x3e || // >
+  ch === 0x5b || // [
+  ch === 0x5d || // ]
+  ch === 0x7b || // {
+  ch === 0x7d || // }
+  ch === 0x2f || // /
+  ch === 0x25 // %
+
+export type PdfStreamBody = {
+  /** Sanitized dictionary text (literal strings & comments blanked, `#XX` still decodable). */
+  dict: string
+  start: number
+  end: number
+}
+
+/**
+ * Stateful PDF lexical splitter that tracks `%` comments, `(...)` balanced/escaped literal strings,
+ * `<...>` hex strings, and `<< ... >>` dictionaries.
+ *
+ * Unlike substring `indexOf('stream')`, literal strings containing `>>\nstream\n` or `/Author` or
+ * `startxref` are blanked out in `sanitizedSegments` and can NEVER desynchronize stream boundaries.
+ */
+export function splitPdfStreams(text: string): {
+  /** Outside-stream PDF syntax with literal strings `(...)` and `%` comments replaced by spaces. */
+  segments: string[]
+  streams: PdfStreamBody[]
+} | null {
   const segments: string[] = []
-  const streams: StreamBody[] = []
-  let from = 0
-  for (;;) {
-    let at = text.indexOf('stream', from)
-    let bodyStart = -1
-    while (at !== -1) {
-      const isEnd = at >= 3 && text.startsWith('endstream', at - 3)
-      const afterDict = /(>>\s*)$/.test(text.slice(Math.max(0, at - 16), at))
-      if (!isEnd && afterDict) {
-        if (text.startsWith('\r\n', at + 6)) bodyStart = at + 8
-        else if (text[at + 6] === '\n') bodyStart = at + 7
-        if (bodyStart !== -1) break
-      }
-      at = text.indexOf('stream', at + 6)
-    }
-    if (at === -1) {
-      segments.push(text.slice(from))
-      return { segments, streams }
-    }
-    const before = text.slice(from, at)
-    segments.push(before)
-    let headerAt = 0
-    for (const header of before.matchAll(OBJ_HEADER)) headerAt = header.index + header[0].length
-    const dict = before.slice(headerAt)
-    let end = -1
-    const length = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(dict)
-    if (length) {
-      const candidate = bodyStart + Number(length[1])
-      if (/^(\r\n|\n|\r)?endstream/.test(text.slice(candidate, candidate + 12))) end = candidate
-    }
-    if (end === -1) end = text.indexOf('endstream', bodyStart)
-    if (end === -1) return null
-    streams.push({ dict, start: bodyStart, end })
-    from = text.indexOf('endstream', end) + 9
+  const streams: PdfStreamBody[] = []
+  const len = text.length
+
+  let segChars: string[] = []
+  const dictStack: number[] = []
+  let lastClosedDictStart = -1
+  let lastClosedDictEnd = -1
+  let i = 0
+
+  const flushSegment = () => {
+    segments.push(segChars.join(''))
+    segChars = []
   }
+
+  while (i < len) {
+    const ch = text.charCodeAt(i)
+
+    // 1. PDF comment: `% ...` until CR or LF
+    if (ch === 0x25 /* % */) {
+      // Preserve `%%EOF` token outside comments for structural EOF counting
+      if (text.startsWith('%%EOF', i)) {
+        segChars.push('%%EOF')
+        i += 5
+        continue
+      }
+      segChars.push(' ')
+      i++
+      while (i < len) {
+        const c = text.charCodeAt(i)
+        if (c === 0x0a || c === 0x0d) break
+        i++
+      }
+      continue
+    }
+
+    // 2. PDF literal string: `(...)` with `\` escapes and nested balanced parens
+    if (ch === 0x28 /* ( */) {
+      segChars.push('()')
+      i++
+      let depth = 1
+      while (i < len && depth > 0) {
+        const c = text.charCodeAt(i)
+        if (c === 0x5c /* \ */) {
+          i += 2
+          continue
+        }
+        if (c === 0x28) depth++
+        else if (c === 0x29) depth--
+        i++
+      }
+      if (depth !== 0) return null
+      continue
+    }
+
+    // 3. Dictionary `<<` vs hex string `<...>`
+    if (ch === 0x3c /* < */) {
+      if (i + 1 < len && text.charCodeAt(i + 1) === 0x3c) {
+        dictStack.push(segChars.length)
+        segChars.push('<<')
+        i += 2
+        continue
+      }
+      // Hex string `<...>`
+      segChars.push('<>')
+      i++
+      while (i < len && text.charCodeAt(i) !== 0x3e /* > */) {
+        i++
+      }
+      if (i >= len) return null
+      i++ // consume '>'
+      continue
+    }
+
+    // 4. Dictionary close `>>`
+    if (ch === 0x3e /* > */ && i + 1 < len && text.charCodeAt(i + 1) === 0x3e) {
+      const startIdx = dictStack.pop()
+      segChars.push('>>')
+      if (startIdx !== undefined && dictStack.length === 0) {
+        lastClosedDictStart = startIdx
+        lastClosedDictEnd = segChars.length
+      }
+      i += 2
+
+      // Check whether `>>` (at top dictionary level) is followed by optional whitespace/comments + `stream`
+      if (dictStack.length === 0 && lastClosedDictStart !== -1) {
+        let look = i
+        while (look < len) {
+          const lc = text.charCodeAt(look)
+          if (isPdfWhitespace(lc)) {
+            look++
+            continue
+          }
+          if (lc === 0x25 /* % */ && !text.startsWith('%%EOF', look)) {
+            while (look < len && text.charCodeAt(look) !== 0x0a && text.charCodeAt(look) !== 0x0d) {
+              look++
+            }
+            continue
+          }
+          break
+        }
+
+        if (
+          text.startsWith('stream', look) &&
+          (look === 0 || isPdfDelimiter(text.charCodeAt(look - 1)))
+        ) {
+          let bodyStart = -1
+          if (text.startsWith('\r\n', look + 6)) bodyStart = look + 8
+          else if (text.charCodeAt(look + 6) === 0x0a) bodyStart = look + 7
+
+          if (bodyStart !== -1) {
+            const rawDict = segChars.slice(lastClosedDictStart, lastClosedDictEnd).join('')
+            const decodedDict = decodeAllPdfNamesInText(rawDict)
+            flushSegment()
+            lastClosedDictStart = -1
+            lastClosedDictEnd = -1
+
+            // Resolve stream end via direct integer `/Length` (when not an indirect `N M R` ref)
+            let end = -1
+            const lengthMatch = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(decodedDict)
+            if (lengthMatch?.[1]) {
+              const declaredLen = Number(lengthMatch[1])
+              const candidate = bodyStart + declaredLen
+              if (
+                Number.isSafeInteger(candidate) &&
+                candidate <= len &&
+                /^(\r\n|\n|\r)?endstream(?![A-Za-z0-9])/.test(text.slice(candidate, candidate + 14))
+              ) {
+                end = candidate
+              }
+            }
+            if (end === -1) {
+              // Fallback for indirect `/Length N 0 R`
+              let searchFrom = bodyStart
+              while (searchFrom < len) {
+                const idx = text.indexOf('endstream', searchFrom)
+                if (idx === -1) return null
+                const afterIdx = idx + 9
+                if (afterIdx >= len || isPdfDelimiter(text.charCodeAt(afterIdx))) {
+                  end = idx
+                  break
+                }
+                searchFrom = idx + 9
+              }
+            }
+            if (end === -1) return null
+
+            // Trim optional single CR/LF preceding `endstream` when fallback scan was used
+            const endstreamPos = text.indexOf('endstream', end)
+            if (endstreamPos === -1) return null
+
+            streams.push({ dict: rawDict, start: bodyStart, end })
+            i = endstreamPos + 9
+            continue
+          }
+        }
+      }
+      continue
+    }
+
+    segChars.push(text[i]!)
+    i++
+  }
+
+  flushSegment()
+  return { segments, streams }
 }
 
-/** Counts `startxref` revision markers outside PDF stream bodies (`> 1` indicates incremental saves). */
+/** Counts `startxref` revision markers outside PDF stream bodies and strings. */
 export function countPdfRevisions(bytes: Uint8Array): number {
   const text = new TextDecoder('latin1').decode(bytes)
   if (!text.startsWith('%PDF-')) return 0
   const parts = splitPdfStreams(text)
-  const outside = parts ? parts.segments.join('\n') : text
-  return countOccurrences(outside, 'startxref')
+  if (!parts) {
+    let n = 0
+    for (let at = text.indexOf('startxref'); at !== -1; at = text.indexOf('startxref', at + 9)) n++
+    return n
+  }
+  return countKeywordOutsideTokens(parts.segments.join('\n'), 'startxref')
 }
 
 /**
  * Checks whether `/BaseFont` or `/Type /Font` appears in PDF objects/streams (accounting for
- * PDF `#XX` name hex escapes outside stream bodies as well).
+ * PDF `#XX` name hex escapes).
  */
 export function hasPdfTextLayer(bytes: Uint8Array): boolean {
   const text = new TextDecoder('latin1').decode(bytes)
-  if (/\/BaseFont(?![A-Za-z0-9])/.test(text) || /\/Type\s*\/Font(?![A-Za-z0-9])/.test(text)) {
-    return true
-  }
   const parts = splitPdfStreams(text)
-  if (!parts) return false
-  for (const segment of parts.segments) {
-    const decoded = segment.replace(/#([0-9a-fA-F]{2})/g, (_, hex: string) =>
-      String.fromCharCode(parseInt(hex, 16)),
-    )
+  const targets = parts ? [...parts.segments, ...parts.streams.map((s) => s.dict)] : [text]
+
+  for (const segment of targets) {
+    const decoded = decodeAllPdfNamesInText(segment)
     if (
       /\/BaseFont(?![A-Za-z0-9])/.test(decoded) ||
       /\/Type\s*\/Font(?![A-Za-z0-9])/.test(decoded)
@@ -136,28 +321,46 @@ export function inspectPdf(bytes: Uint8Array): InspectResult {
   if (!/%%EOF\s*$/.test(text.slice(-1024))) return malformed('no end-of-file marker')
 
   const parts = splitPdfStreams(text)
-  if (!parts) return malformed('unterminated stream')
+  if (!parts) return malformed('unterminated stream or string')
 
   const outside = parts.segments.join('\n')
-  const revisions = countOccurrences(outside, 'startxref')
+  const revisions = countKeywordOutsideTokens(outside, 'startxref')
   if (revisions === 0) return malformed('no cross-reference')
-  if (revisions > 1 || countOccurrences(outside, '%%EOF') > 1) {
+  const eofCount = (outside.match(/%%EOF/g) ?? []).length
+  if (revisions > 1 || eofCount > 1) {
     return metadata('earlier revisions')
   }
 
-  for (const segment of parts.segments) {
+  // Scan all outside-stream dictionaries AND all stream dictionaries with `#XX` name decoding
+  const allDictSegments = [...parts.segments, ...parts.streams.map((s) => s.dict)]
+  for (const segment of allDictSegments) {
     for (const match of segment.matchAll(NAME)) {
-      const name = decodeName(match[1] ?? '')
+      const name = decodePdfName(match[1] ?? '')
       if (FORBIDDEN_NAMES.has(name)) return metadata(`/${name}`)
     }
   }
 
   for (const { dict, start, end } of parts.streams) {
-    if (/\/JPXDecode(?![A-Za-z0-9])/.test(dict)) return metadata('jpeg2000 image')
-    if (!/\/DCTDecode(?![A-Za-z0-9])/.test(dict)) continue
-    if (!/\/Filter\s*(\[\s*)?\/DCTDecode\s*(\])?\s*(\/|>>)/.test(dict)) {
+    const decodedDict = decodeAllPdfNamesInText(dict)
+
+    if (/\/(?:JPXDecode|JPX)(?![A-Za-z0-9])/.test(decodedDict)) {
+      return metadata('jpeg2000 image')
+    }
+
+    const hasDct = /\/(?:DCTDecode|DCT)(?![A-Za-z0-9])/.test(decodedDict)
+    if (!hasDct) {
+      // Block inline JPEG/JPX images smuggled inside uncompressed content streams (`BI ... /DCT ... ID`)
+      const bodySlice = decodeAllPdfNamesInText(text.slice(start, Math.min(end, start + 65_536)))
+      if (/\bBI\b[\s\S]{0,512}\/(?:DCTDecode|DCT|JPXDecode|JPX)(?![A-Za-z0-9])/.test(bodySlice)) {
+        return metadata('inline image')
+      }
+      continue
+    }
+
+    if (!/\/(?:Filter|F)\s*(\[\s*)?\/(?:DCTDecode|DCT)\s*(\])?\s*(\/|>>)/.test(decodedDict)) {
       return metadata('unscannable image')
     }
+
     let last = end
     while (last > start && (bytes[last - 1] === 0x0a || bytes[last - 1] === 0x0d)) last--
     const result = inspectImage(bytes.subarray(start, last), 'image/jpeg')

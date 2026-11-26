@@ -1,11 +1,11 @@
 import { MAX_IMAGE_SIDE, type Box } from '~/types/files'
-import { boxToPixels } from './redact'
+import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact'
 
 // Browser-only canvas re-encoder for photos.
 // Decodes with `imageOrientation: 'from-image'` so EXIF rotation is applied to pixels before all
 // container metadata (EXIF, GPS, XMP, IPTC, comments) is discarded, composites over `#fff`,
-// burns any solid `#000` redaction rectangles into pixels, and exports JPEG at 0.92 quality.
-// Never calls `fetch(blobUrl)` so strict `connect-src 'none'` is always respected.
+// burns any solid `#000` redaction rectangles into pixels (with DCT bleed padding), and exports
+// JPEG at 0.92 quality. Never calls `fetch(blobUrl)` so strict `connect-src 'none'` is respected.
 
 const JPEG_QUALITY = 0.92
 
@@ -51,7 +51,7 @@ export async function stripImage(
 
     context.fillStyle = '#000'
     for (const box of options.redactions ?? []) {
-      const r = boxToPixels(box, width, height)
+      const r = boxToPixels(box, width, height, JPEG_REDACT_PAD_PX)
       context.fillRect(r.x, r.y, r.w, r.h)
     }
 

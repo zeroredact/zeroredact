@@ -13,6 +13,7 @@ import {
   Layers,
   Link2,
   MapPin,
+  ShieldAlert,
   ShieldCheck,
   User,
 } from 'lucide-react'
@@ -65,13 +66,20 @@ export interface MetadataReportPanelProps {
   before: BeforeMetadataSummary
   report: PrivacyDiffReport | null
   staleReport: boolean
+  effectiveFileName?: string
 }
 
-export function MetadataReportPanel({ before, report, staleReport }: MetadataReportPanelProps) {
+export function MetadataReportPanel({
+  before,
+  report,
+  staleReport,
+  effectiveFileName,
+}: MetadataReportPanelProps) {
   const [copied, setCopied] = useState(false)
 
   const sensitiveCount = before.fields.filter((f) => f.sensitive).length
   const isPdf = before.mime === 'application/pdf'
+  const pdfRisks = before.pdfContentRisks ?? []
 
   const copySha = async (sha: string) => {
     try {
@@ -103,16 +111,20 @@ export function MetadataReportPanel({ before, report, staleReport }: MetadataRep
             </div>
             <CardTitle className="mt-1 text-base">Before vs. After Privacy Proof</CardTitle>
             <CardDescription>
-              Output bytes passed strict container allowlist inspection before download was enabled.
+              Output bytes passed both container allowlist inspection and metadata re-parsing before
+              download was enabled.
             </CardDescription>
           </CardHeader>
 
           <CardContent className="flex flex-col gap-4">
             <dl className="grid grid-cols-2 gap-2.5 rounded-lg border border-line bg-subtle p-3.5 text-xs">
               <div>
-                <dt className="text-muted">Output File</dt>
-                <dd className="mt-0.5 truncate font-medium text-ink" title={report.after.fileName}>
-                  {report.after.fileName}
+                <dt className="text-muted">Download Filename</dt>
+                <dd
+                  className="mt-0.5 truncate font-medium text-ink"
+                  title={effectiveFileName ?? report.after.fileName}
+                >
+                  {effectiveFileName ?? report.after.fileName}
                 </dd>
               </div>
               <div>
@@ -136,7 +148,7 @@ export function MetadataReportPanel({ before, report, staleReport }: MetadataRep
                 </div>
               )}
               <div className={report.after.revisionCount !== undefined ? '' : 'col-span-2'}>
-                <dt className="text-muted">Text Layer</dt>
+                <dt className="text-muted">Text &amp; Layer State</dt>
                 <dd className="mt-0.5 font-medium text-ink">
                   {describeTextLayer(report.after.textLayerStatus)}
                 </dd>
@@ -235,6 +247,9 @@ export function MetadataReportPanel({ before, report, staleReport }: MetadataRep
           <CardDescription>
             Byte-level scan of <span className="font-medium text-ink">{before.fileName}</span> (
             {formatByteSize(before.byteLength)}
+            {before.imageDimensions
+              ? ` · ${before.imageDimensions.width} × ${before.imageDimensions.height} px`
+              : ''}
             {isPdf ? ` · ${before.pageCount} ${before.pageCount === 1 ? 'page' : 'pages'}` : ''}).
           </CardDescription>
         </CardHeader>
@@ -260,12 +275,31 @@ export function MetadataReportPanel({ before, report, staleReport }: MetadataRep
             </div>
           )}
 
+          {pdfRisks.length > 0 && (
+            <div
+              data-testid="pdf-content-risk-banner"
+              className="space-y-2 rounded-lg border border-warning/40 bg-warning-subtle p-3 text-xs text-ink"
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-ink">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                <span>Hidden PDF Content Hazards Detected — Flatten Pages Recommended</span>
+              </div>
+              <ul className="space-y-1.5 pl-5 list-disc text-ink-soft">
+                {pdfRisks.map((risk) => (
+                  <li key={risk.code}>
+                    <strong className="text-ink">{risk.title}:</strong> {risk.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {before.fields.length === 0 ? (
             <div className="rounded-lg border border-line bg-subtle/60 p-4 text-xs text-ink-soft">
               {before.rawInspection.ok ? (
                 <p>
                   No EXIF, GPS, XMP, author tags, or hidden revisions were found in this file. You
-                  can still draw pixel-burned redaction boxes or re-encode a fresh verified copy.
+                  can still flatten pages or draw pixel-burned redaction boxes.
                 </p>
               ) : (
                 <p>

@@ -47,15 +47,38 @@ describe('inspectPdf', () => {
     'ID',
     'ObjStm',
     'Encrypt',
+    'OCProperties',
+    'OC',
+    'OCGs',
+    'VP',
+    'Measure',
+    'GPTS',
+    'OPI',
+    'Alternates',
+    'StructTreeRoot',
+    'SpiderInfo',
   ])('rejects /%s', (name) => {
     expect(reason(inspectPdf(pdfFromText(`${page}<< /${name} 3 0 R >>`)))).toBe(`metadata:/${name}`)
   })
 
-  it('decodes #XX hex-escaped forbidden names', () => {
+  it('decodes #XX hex-escaped forbidden names outside and inside stream dictionaries', () => {
     expect(reason(inspectPdf(pdfFromText(`${page}<< /In#66o 3 0 R >>`)))).toBe('metadata:/Info')
     expect(reason(inspectPdf(pdfFromText(`${page}<< /#4Aava#53cript 3 0 R >>`)))).toBe(
       'metadata:/JavaScript',
     )
+  })
+
+  it('is NOT blinded by `>>\\nstream\\n` or `endstream` inside PDF literal strings', () => {
+    const smuggled = pdfFromText(
+      `${page}3 0 obj\n<< /Fake (tricky >>\nstream\n) >>\nendobj\n4 0 obj\n<< /Author (Hidden) >>\nendobj\n5 0 obj\n<< /Other (endstream) >>\nendobj\n`,
+    )
+    expect(reason(inspectPdf(smuggled))).toBe('metadata:/Author')
+
+    // Conversely, `/Author` or `startxref` inside a literal text string must not false-positive
+    const benignString = pdfFromText(
+      `${page}3 0 obj\n<< /Contents (Discussion of /Author and startxref in text) >>\nendobj\n`,
+    )
+    expect(inspectPdf(benignString)).toEqual({ ok: true })
   })
 
   it('rejects incremental multi-revision PDFs and counts revisions accurately', () => {
@@ -78,14 +101,27 @@ describe('inspectPdf', () => {
     ).toBe(true)
   })
 
-  it('inspects embedded /DCTDecode JPEGs and rejects EXIF, XMP, IPTC, JPXDecode, or stacked filters', () => {
+  it('inspects embedded /DCTDecode, abbreviated /DCT, #XX hex-escaped filters, JPXDecode, and inline images', () => {
     const imageObject = (jpeg: Uint8Array, filter = '/Filter /DCTDecode') =>
       `${page}4 0 obj\n<< /Type /XObject /Subtype /Image ${filter} /Length ${jpeg.length} >>\nstream\n${Buffer.from(jpeg).toString('latin1')}\nendstream\nendobj\n`
 
     expect(inspectPdf(pdfFromText(imageObject(buildJpeg())))).toEqual({ ok: true })
+    expect(inspectPdf(pdfFromText(imageObject(buildJpeg(), '/Filter /DCT')))).toEqual({ ok: true })
     expect(reason(inspectPdf(pdfFromText(imageObject(buildJpeg({ exif: true })))))).toBe(
       'metadata:pdf image: exif',
     )
+    expect(
+      reason(inspectPdf(pdfFromText(imageObject(buildJpeg({ exif: true }), '/Filter /DCT')))),
+    ).toBe('metadata:pdf image: exif')
+    // Hex-escaped `/#44CTDecode` and `/#4A#50#58Decode`
+    expect(
+      reason(
+        inspectPdf(pdfFromText(imageObject(buildJpeg({ exif: true }), '/Filter /#44CTDecode'))),
+      ),
+    ).toBe('metadata:pdf image: exif')
+    expect(
+      reason(inspectPdf(pdfFromText(imageObject(buildJpeg(), '/Filter /#4A#50#58Decode')))),
+    ).toBe('metadata:jpeg2000 image')
     expect(
       reason(
         inspectPdf(pdfFromText(imageObject(buildJpeg(), '/Filter [ /FlateDecode /DCTDecode ]'))),
@@ -94,5 +130,12 @@ describe('inspectPdf', () => {
     expect(reason(inspectPdf(pdfFromText(imageObject(buildJpeg(), '/Filter /JPXDecode'))))).toBe(
       'metadata:jpeg2000 image',
     )
+
+    // Inline JPEG inside content stream (`BI ... /F /DCT ... ID`)
+    const inlineJpegStream = `q BI /W 1 /H 1 /CS /RGB /BPC 8 /F /DCT ID ${Buffer.from(buildJpeg({ exif: true })).toString('latin1')} EI Q`
+    const inlinePdf = pdfFromText(
+      `${page}4 0 obj\n<< /Length ${inlineJpegStream.length} >>\nstream\n${inlineJpegStream}\nendstream\nendobj\n`,
+    )
+    expect(reason(inspectPdf(inlinePdf))).toBe('metadata:inline image')
   })
 })

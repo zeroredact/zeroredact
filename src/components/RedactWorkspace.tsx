@@ -6,6 +6,7 @@ import {
   Eraser,
   EyeOff,
   FileCheck2,
+  Layers,
   Loader2,
   RotateCcw,
   ShieldAlert,
@@ -22,6 +23,7 @@ import { cn } from '~/lib/utils'
 import {
   isImageMime,
   type Box,
+  type PdfContentRisk,
   type ProcessFileOutput,
   type Redactions,
   type SupportedMime,
@@ -37,8 +39,17 @@ export interface RedactWorkspaceProps {
   bytes: Uint8Array
   mime: SupportedMime
   pageCount: number
+  hasTextLayer?: boolean
+  pdfContentRisks?: PdfContentRisk[]
+  flattenPdf: boolean
+  onFlattenPdfChange: (flatten: boolean) => void
   redactions: Redactions
   onRedactionsChange: (next: Redactions) => void
+  anonymousFileName: boolean
+  onAnonymousFileNameChange: (anonymous: boolean) => void
+  customOutputStem: string
+  onCustomOutputStemChange: (stem: string) => void
+  effectiveDownloadFileName: string
   processing: boolean
   processedOutput: ProcessFileOutput | null
   downloadUrl: string | null
@@ -52,8 +63,17 @@ export function RedactWorkspace({
   bytes,
   mime,
   pageCount,
+  hasTextLayer,
+  pdfContentRisks = [],
+  flattenPdf,
+  onFlattenPdfChange,
   redactions,
   onRedactionsChange,
+  anonymousFileName,
+  onAnonymousFileNameChange,
+  customOutputStem,
+  onCustomOutputStemChange,
+  effectiveDownloadFileName,
   processing,
   processedOutput,
   downloadUrl,
@@ -62,9 +82,9 @@ export function RedactWorkspace({
   onResetFile,
 }: RedactWorkspaceProps) {
   const isPdf = !isImageMime(mime)
+  const requiresFlatten = pdfContentRisks.some((r) => r.requiresFlatten)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const pdfRef = useRef<PdfHandle | null>(null)
-  const bitmapRef = useRef<ImageBitmap | null>(null)
 
   const [renderStatus, setRenderStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [page, setPage] = useState(0)
@@ -92,7 +112,8 @@ export function RedactWorkspace({
     })
   }, [onRedactionsChange])
 
-  // Open file handle once on mount (App keys RedactWorkspace per loaded file).
+  // Open PDF handle OR decode single photo once directly onto the preview canvas, immediately
+  // closing the full-resolution ImageBitmap so large photos never stay resident in RAM.
   useEffect(() => {
     let cancelled = false
     const initialCanvasEl = canvasRef.current
@@ -108,13 +129,26 @@ export function RedactWorkspace({
           pdfRef.current = handle
           setRenderStatus('ready')
         } else {
+          const canvas = canvasRef.current
+          if (!canvas) throw new Error('Canvas unavailable')
           const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
-          if (cancelled) {
+          try {
+            if (cancelled) return
+            const scale = Math.min(1, PREVIEW_MAX_SIDE / Math.max(bitmap.width, bitmap.height))
+            const w = Math.max(1, Math.round(bitmap.width * scale))
+            const h = Math.max(1, Math.round(bitmap.height * scale))
+            canvas.width = w
+            canvas.height = h
+            const ctx = canvas.getContext('2d')
+            if (!ctx) throw new Error('Canvas context unavailable')
+            ctx.fillStyle = '#fff'
+            ctx.fillRect(0, 0, w, h)
+            ctx.drawImage(bitmap, 0, 0, w, h)
+            setCanvasAspect({ width: w, height: h })
+            setRenderStatus('ready')
+          } finally {
             bitmap.close()
-            return
           }
-          bitmapRef.current = bitmap
-          setRenderStatus('ready')
         }
       } catch {
         if (!cancelled) setRenderStatus('error')
@@ -127,10 +161,6 @@ export function RedactWorkspace({
       pdfRef.current = null
       if (pdfHandle) void pdfHandle.destroy()
 
-      const bmp = bitmapRef.current
-      bitmapRef.current = null
-      if (bmp) bmp.close()
-
       if (initialCanvasEl) {
         initialCanvasEl.width = 0
         initialCanvasEl.height = 0
@@ -138,35 +168,18 @@ export function RedactWorkspace({
     }
   }, [bytes, file, isPdf])
 
-  // Render active 0-based page onto preview canvas.
+  // Render active 0-based PDF page onto preview canvas when `page` changes.
   useEffect(() => {
-    if (renderStatus !== 'ready') return
+    if (!isPdf || renderStatus !== 'ready') return
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !pdfRef.current) return
     let cancelled = false
 
     void (async () => {
       try {
-        if (pdfRef.current) {
-          const rendered = await pdfRef.current.renderPage(page, PREVIEW_MAX_SIDE, canvas)
-          if (!cancelled) {
-            setCanvasAspect({ width: rendered.canvas.width, height: rendered.canvas.height })
-          }
-        } else if (bitmapRef.current) {
-          const bitmap = bitmapRef.current
-          const scale = Math.min(1, PREVIEW_MAX_SIDE / Math.max(bitmap.width, bitmap.height))
-          const w = Math.max(1, Math.round(bitmap.width * scale))
-          const h = Math.max(1, Math.round(bitmap.height * scale))
-          canvas.width = w
-          canvas.height = h
-          const ctx = canvas.getContext('2d')
-          if (!ctx) throw new Error('Canvas context unavailable')
-          ctx.fillStyle = '#fff'
-          ctx.fillRect(0, 0, w, h)
-          ctx.drawImage(bitmap, 0, 0, w, h)
-          if (!cancelled) {
-            setCanvasAspect({ width: w, height: h })
-          }
+        const rendered = await pdfRef.current!.renderPage(page, PREVIEW_MAX_SIDE, canvas)
+        if (!cancelled) {
+          setCanvasAspect({ width: rendered.canvas.width, height: rendered.canvas.height })
         }
       } catch {
         if (!cancelled) setRenderStatus('error')
@@ -176,10 +189,11 @@ export function RedactWorkspace({
     return () => {
       cancelled = true
     }
-  }, [page, renderStatus])
+  }, [isPdf, page, renderStatus])
 
   const pageBoxes: Box[] = redactions[page] ?? []
   const totalBoxes = countBoxes(redactions)
+  const effectiveFlatten = isPdf && (totalBoxes > 0 || flattenPdf || requiresFlatten)
 
   const removeBoxAt = useCallback(
     (idx: number) => {
@@ -259,20 +273,81 @@ export function RedactWorkspace({
       ? { maxWidth: '100%' }
       : { width: `${Math.round((canvasAspect.width * zoom) / 100)}px`, maxWidth: 'none' }
 
+  const outputExt = isPdf ? '.pdf' : '.jpg'
+
   return (
     <Card className="flex flex-col">
       <CardHeader className="gap-3 border-b border-line pb-4">
+        {/* PDF Zero-Box Mode Selector: Flatten Pages vs Metadata Scrub Only */}
+        {isPdf && totalBoxes === 0 && (
+          <div
+            role="group"
+            aria-label="PDF processing strategy"
+            className="grid gap-2 sm:grid-cols-2"
+          >
+            <button
+              type="button"
+              data-testid="mode-flatten-btn"
+              disabled={processing}
+              onClick={() => onFlattenPdfChange(true)}
+              className={cn(
+                'flex cursor-pointer flex-col items-start rounded-lg border p-3 text-left text-xs transition-colors',
+                effectiveFlatten
+                  ? 'border-ink bg-subtle ring-1 ring-ink/15'
+                  : 'border-line bg-surface hover:bg-subtle/60',
+              )}
+            >
+              <span className="flex items-center gap-1.5 font-semibold text-ink">
+                <Layers className="h-3.5 w-3.5 text-accent-ink" aria-hidden="true" />
+                <span>Flatten Pages to Pixels (Safer)</span>
+              </span>
+              <span className="mt-1 text-[11px] leading-relaxed text-ink-soft">
+                Rasterizes all pages into flat images. Destroys hidden layers, cropped margins, OCR
+                text, and text under existing black boxes.
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="mode-scrub-only-btn"
+              disabled={processing || requiresFlatten}
+              onClick={() => onFlattenPdfChange(false)}
+              className={cn(
+                'flex flex-col items-start rounded-lg border p-3 text-left text-xs transition-colors',
+                requiresFlatten
+                  ? 'cursor-not-allowed border-line bg-subtle/40 opacity-60'
+                  : 'cursor-pointer',
+                !effectiveFlatten && !requiresFlatten
+                  ? 'border-ink bg-subtle ring-1 ring-ink/15'
+                  : 'border-line bg-surface hover:bg-subtle/60',
+              )}
+            >
+              <span className="flex items-center gap-1.5 font-semibold text-ink">
+                <Sparkles className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                <span>Metadata Scrub Only (Keep Vector Text)</span>
+              </span>
+              <span className="mt-1 text-[11px] leading-relaxed text-ink-soft">
+                {requiresFlatten
+                  ? 'Unavailable: PDF has optional content layers (/OCProperties) that require flattening.'
+                  : 'Strips metadata & embedded JPEG EXIF while keeping crisp text. Keeps text under prior shapes & crops.'}
+              </span>
+            </button>
+          </div>
+        )}
+
         <div
           data-testid="processing-mode-banner"
           className={cn(
             'flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs',
-            totalBoxes > 0
+            totalBoxes > 0 || effectiveFlatten
               ? 'border-ink/20 bg-subtle text-ink'
               : 'border-line bg-subtle/60 text-ink-soft',
           )}
         >
           {totalBoxes > 0 ? (
             <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" aria-hidden="true" />
+          ) : effectiveFlatten ? (
+            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" aria-hidden="true" />
           ) : (
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
           )}
@@ -287,12 +362,28 @@ export function RedactWorkspace({
                   ? 'Every PDF page will be flattened into an image-only PDF with 0 selectable text or font layers remaining.'
                   : 'Original pixels under each box are permanently replaced before JPEG encoding.'}
               </>
+            ) : effectiveFlatten ? (
+              <>
+                <span className="font-semibold text-ink">
+                  Mode: Flatten Pages to Pixels (0 boxes)
+                </span>{' '}
+                — Every PDF page will be rasterized into a clean image-only PDF with 0 selectable
+                text, 0 hidden layers, and 0 off-crop content. Drag on the preview to add black
+                redaction boxes if needed.
+              </>
             ) : (
               <>
                 <span className="font-semibold text-ink">Mode: Metadata Scrub Only (0 boxes)</span>{' '}
-                — Drag anywhere on the preview to draw pixel-burned black boxes, or scrub right now
-                to strip all hidden metadata
-                {isPdf ? ' while keeping crisp selectable vector PDF text.' : '.'}
+                — Strips container metadata
+                {isPdf
+                  ? ' and embedded JPEG EXIF while keeping selectable vector PDF text.'
+                  : '.'}{' '}
+                {isPdf && (hasTextLayer || pdfContentRisks.length > 0) && (
+                  <span className="font-medium text-ink">
+                    Note: Text under pre-existing rectangles, cropped margins, and OCR text stay
+                    selectable unless you choose Flatten Pages or draw a redaction box.
+                  </span>
+                )}
               </>
             )}
           </div>
@@ -569,6 +660,44 @@ export function RedactWorkspace({
           </div>
         )}
 
+        {/* Filename Privacy Controls */}
+        <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-subtle/50 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink">
+              <input
+                type="checkbox"
+                data-testid="anonymous-filename-toggle"
+                checked={anonymousFileName}
+                onChange={(e) => onAnonymousFileNameChange(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-line-strong accent-ink"
+              />
+              <span>Hide original filename (prevents leaking names/SSNs in filename)</span>
+            </label>
+            <span className="font-mono text-[11px] text-muted">
+              Saving as: <strong className="text-ink">{effectiveDownloadFileName}</strong>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="output-stem-input" className="text-ink-soft">
+              Custom name (optional):
+            </label>
+            <div className="flex min-w-48 flex-1 items-center rounded-md border border-line bg-surface px-2.5 py-1 focus-within:ring-2 focus-within:ring-accent/50">
+              <input
+                id="output-stem-input"
+                type="text"
+                data-testid="output-stem-input"
+                value={customOutputStem}
+                onChange={(e) => onCustomOutputStemChange(e.target.value)}
+                placeholder={effectiveDownloadFileName.replace(/\.(pdf|jpg)$/i, '')}
+                maxLength={80}
+                className="w-full bg-transparent font-mono text-xs text-ink outline-none placeholder:text-muted"
+              />
+              <span className="ml-1 font-mono text-xs text-muted">{outputExt}</span>
+            </div>
+          </div>
+        </div>
+
         {/* Primary Action Footer */}
         <div className="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
@@ -590,7 +719,9 @@ export function RedactWorkspace({
                   <span>
                     {totalBoxes > 0
                       ? `Burn ${totalBoxes} ${totalBoxes === 1 ? 'Redaction' : 'Redactions'} & Verify`
-                      : 'Scrub Metadata & Verify Clean Copy'}
+                      : effectiveFlatten
+                        ? 'Flatten Pages & Verify Clean Copy'
+                        : 'Scrub Metadata & Verify Clean Copy'}
                   </span>
                 </>
               )}
@@ -601,7 +732,7 @@ export function RedactWorkspace({
                 <a
                   data-testid="download-clean-btn"
                   href={downloadUrl}
-                  download={processedOutput.fileName}
+                  download={effectiveDownloadFileName}
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
                   <span>Download Verified Copy</span>
@@ -612,7 +743,7 @@ export function RedactWorkspace({
 
           <div className="flex items-center gap-2">
             {staleOutput && (
-              <Badge tone="warning">Boxes changed — re-verify to unlock download</Badge>
+              <Badge tone="warning">Settings changed — re-verify to unlock download</Badge>
             )}
             <Button
               type="button"

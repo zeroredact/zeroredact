@@ -3,6 +3,12 @@ import { MIN_BOX, type Box, type Redactions } from '~/types/files'
 // Normalized `[0..1]` box geometry shared between the interactive preview overlay and the
 // full-resolution pixel-burn step. All page keys in `Redactions` are 0-based.
 
+/**
+ * Safety margin (in output pixels) added around burned `#000` boxes prior to lossy JPEG encoding
+ * so 8x8 / 16x16 `4:2:0` DCT chroma subsampling never bleeds adjacent glyph strokes across borders.
+ */
+export const JPEG_REDACT_PAD_PX = 2
+
 const clamp01 = (n: number) => Math.min(1, Math.max(0, n))
 
 /** Normalizes two drag corners in any direction into `[0..1]`; returns `null` for tiny stray clicks. */
@@ -29,18 +35,20 @@ export function pointInRect(
 }
 
 /**
- * Converts a normalized box to integer pixel coordinates, rounding outward (`floor`/`ceil`) so no
- * subpixel sliver of underlying content ever survives along box borders.
+ * Converts a normalized box to integer pixel coordinates, rounding outward (`floor`/`ceil`) plus
+ * optional `padPx` so neither subpixel edges nor lossy JPEG DCT ringing leak underlying pixels.
  */
 export function boxToPixels(
   box: Box,
   width: number,
   height: number,
+  padPx = 0,
 ): { x: number; y: number; w: number; h: number } {
-  const x = Math.max(0, Math.floor(box.x * width))
-  const y = Math.max(0, Math.floor(box.y * height))
-  const right = Math.min(width, Math.ceil((box.x + box.w) * width))
-  const bottom = Math.min(height, Math.ceil((box.y + box.h) * height))
+  const safePad = Math.max(0, Math.floor(padPx))
+  const x = Math.max(0, Math.floor(box.x * width) - safePad)
+  const y = Math.max(0, Math.floor(box.y * height) - safePad)
+  const right = Math.min(width, Math.ceil((box.x + box.w) * width) + safePad)
+  const bottom = Math.min(height, Math.ceil((box.y + box.h) * height) + safePad)
   return { x, y, w: Math.max(0, right - x), h: Math.max(0, bottom - y) }
 }
 

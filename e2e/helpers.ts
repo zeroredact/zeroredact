@@ -1,5 +1,5 @@
 import { expect, type Download, type Locator, type Page } from '@playwright/test'
-import { PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib'
 
 const u16be = (n: number): number[] => [(n >> 8) & 0xff, n & 0xff]
 const u32be = (n: number): number[] => [
@@ -250,6 +250,89 @@ export async function createEncryptedTestPdf(): Promise<Uint8Array<ArrayBuffer>>
   const latin1 = Buffer.from(await doc.save({ useObjectStreams: false })).toString('latin1')
   const marked = latin1.replace(/\/Root (\d+) 0 R/, '/Root $1 0 R /Encrypt $1 0 R')
   return new Uint8Array(Buffer.from(marked, 'latin1'))
+}
+
+/**
+ * Builds a PDF containing:
+ * 1. A switched-off Optional Content Layer (`/OCProperties` with `/OFF`) hiding `OFF_LAYER_SECRET_9912`
+ * 2. A non-destructive `CropBox` smaller than `MediaBox` with off-crop text `OFF_CROP_SECRET_4410`
+ * 3. Invisible OCR text (`3 Tr`) `INVISIBLE_OCR_SECRET_7781`
+ */
+export async function createHiddenLayerAndCroppedPdf(): Promise<Uint8Array<ArrayBuffer>> {
+  const doc = await PDFDocument.create({ updateMetadata: false })
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const page = doc.addPage([400, 300])
+  page.setCropBox(0, 0, 400, 220) // crops out y = 220..300
+
+  // Text outside visible CropBox (y = 260)
+  page.drawText('OFF_CROP_SECRET_4410', { x: 24, y: 260, size: 12, font })
+  // Visible text inside CropBox
+  page.drawText('Visible Statement Summary', { x: 24, y: 150, size: 14, font })
+
+  const ocgRef = doc.context.register(doc.context.obj({ Type: 'OCG', Name: 'SwitchedOffLayer' }))
+  doc.catalog.set(
+    PDFName.of('OCProperties'),
+    doc.context.obj({
+      OCGs: [ocgRef],
+      D: { BaseState: PDFName.of('ON'), OFF: [ocgRef] },
+    }),
+  )
+
+  const resources = page.node.lookupMaybe(PDFName.of('Resources'), PDFDict)
+  if (resources) {
+    resources.set(PDFName.of('Properties'), doc.context.obj({ MC0: ocgRef }))
+  }
+
+  const extraStream = doc.context.register(
+    doc.context.flateStream(
+      [
+        '/OC /MC0 BDC',
+        'BT /F0 12 Tf 24 100 Td (OFF_LAYER_SECRET_9912) Tj ET',
+        'EMC',
+        'BT /F0 10 Tf 3 Tr 24 60 Td (INVISIBLE_OCR_SECRET_7781) Tj ET',
+      ].join('\n'),
+    ),
+  )
+  const existing = page.node.get(PDFName.of('Contents'))!
+  page.node.set(PDFName.of('Contents'), doc.context.obj([existing, extraStream]))
+
+  return new Uint8Array(await doc.save({ useObjectStreams: false }))
+}
+
+/**
+ * Builds a minimal valid PNG whose IHDR header declares `14,000 x 14,000` (~784 MB decoded RGBA).
+ */
+export function createOversizedDimensionPng(): Uint8Array<ArrayBuffer> {
+  const crcTable = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    crcTable[n] = c
+  }
+  const crc32 = (buf: number[]) => {
+    let c = 0xffffffff
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff]! ^ (c >>> 8)
+    return (c ^ 0xffffffff) >>> 0
+  }
+  const chunk = (type: string, data: number[]) => {
+    const typeAndData = [...asciiBytes(type), ...data]
+    return [...u32be(data.length), ...typeAndData, ...u32be(crc32(typeAndData))]
+  }
+  const ihdr = [...u32be(14_000), ...u32be(14_000), 8, 6, 0, 0, 0]
+  const idat = [0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01]
+  return new Uint8Array([
+    0x89,
+    0x50,
+    0x4e,
+    0x47,
+    0x0d,
+    0x0a,
+    0x1a,
+    0x0a,
+    ...chunk('IHDR', ihdr),
+    ...chunk('IDAT', idat),
+    ...chunk('IEND', []),
+  ])
 }
 
 /**

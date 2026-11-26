@@ -1,10 +1,20 @@
 /**
- * Exact Content-Security-Policy enforced by `index.html` and `public/_headers`.
- * Note: Under `connect-src 'none'`, never call `fetch(blobUrl)` — always read `File`/`Blob`
- * instances directly with `blob.arrayBuffer()` or `createImageBitmap(blob)`.
+ * HTTP Content-Security-Policy served on document, JS, CSS, and Web Worker (`pdf.worker.min.mjs`)
+ * responses via `public/_headers`.
+ *
+ * Important security boundaries:
+ * 1. Dedicated Web Workers (`new Worker('/assets/pdf.worker...')`) are governed by the HTTP CSP
+ *    header on the worker script response — a `<meta>` tag in `index.html` only covers the main
+ *    document and does NOT restrict workers.
+ * 2. `/sw.js` is served with `SW_HTTP_CSP` (`connect-src 'self'`) so precaching works without
+ *    breaking page loads, while app & worker scripts stay locked to `connect-src 'none'`.
+ * 3. Under `connect-src 'none'`, never call `fetch(blobUrl)`; read `File`/`Blob` via
+ *    `blob.arrayBuffer()` or `createImageBitmap(blob)`.
  */
 export const ZERO_UPLOAD_CSP =
-  "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+  "default-src 'self'; script-src 'self'; worker-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+
+export const SW_HTTP_CSP = "default-src 'none'; script-src 'self'; connect-src 'self'"
 
 export type SwStatus = 'unsupported' | 'idle' | 'registering' | 'ready' | 'failed'
 
@@ -47,7 +57,27 @@ export async function registerServiceWorker(): Promise<SwStatus> {
 
   notify('registering')
   try {
-    await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+    // Wait until a worker reaches `activated` (if `install` rejects, `register` or state transition fails).
+    const candidate = reg.installing ?? reg.waiting ?? reg.active
+    if (!candidate) {
+      notify('failed')
+      return 'failed'
+    }
+    if (candidate.state !== 'activated') {
+      await new Promise<void>((resolve, reject) => {
+        const onStateChange = () => {
+          if (candidate.state === 'activated') {
+            candidate.removeEventListener('statechange', onStateChange)
+            resolve()
+          } else if (candidate.state === 'redundant') {
+            candidate.removeEventListener('statechange', onStateChange)
+            reject(new Error('Service worker installation failed and became redundant'))
+          }
+        }
+        candidate.addEventListener('statechange', onStateChange)
+      })
+    }
     await navigator.serviceWorker.ready
     notify('ready')
     return 'ready'

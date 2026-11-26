@@ -1,8 +1,8 @@
-import { PDFDocument } from 'pdf-lib'
+import { PDFDocument, PDFName } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { inspectPdf } from './inspect-pdf'
 import { PdfProcessError, scrubPdf } from './scrub-pdf'
-import { PLANTED, buildDirtyPdf, buildEncryptedPdf } from './test-fixtures'
+import { PLANTED, buildDirtyPdf, buildEncryptedPdf, buildJpeg } from './test-fixtures'
 
 const latin1 = (bytes: Uint8Array) => Buffer.from(bytes).toString('latin1')
 
@@ -31,6 +31,47 @@ describe('scrubPdf', () => {
       expect(text).not.toContain(key)
     }
     expect(text).not.toContain('Exif')
+  })
+
+  it('scrubs embedded JPEGs even when /Filter uses abbreviated /DCT or #XX hex escapes, and strips /VP & /OPI', async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false })
+    const dirtyJpg = await doc.embedJpg(buildJpeg({ exif: true }))
+    const p = doc.addPage([200, 150])
+    p.drawImage(dirtyJpg, { x: 10, y: 10, width: 50, height: 50 })
+    p.node.set(PDFName.of('VP'), doc.context.obj([{ Type: 'Viewport' }]))
+    p.node.set(PDFName.of('OPI'), doc.context.obj({ F: '/Users/secret/scan.tif' }))
+
+    // Rewrite `/Filter /DCTDecode` in raw saved PDF to hex-escaped `/Filter /#44CT`
+    const rawSaved = latin1(await doc.save({ useObjectStreams: false }))
+    const hexFilterPdf = Buffer.from(
+      rawSaved.replace('/Filter /DCTDecode', '/Filter /#44CT         '),
+      'latin1',
+    )
+    expect(latin1(hexFilterPdf)).toContain('Exif')
+
+    const scrubbed = await scrubPdf(new Uint8Array(hexFilterPdf))
+    expect(inspectPdf(scrubbed.bytes)).toEqual({ ok: true })
+    const outText = latin1(scrubbed.bytes)
+    expect(outText).not.toContain('Exif')
+    expect(outText).not.toContain('/VP')
+    expect(outText).not.toContain('/OPI')
+    expect(outText).not.toContain('/Users/secret/scan.tif')
+  })
+
+  it('fails closed with pdf_hidden_layers when /OCProperties is present so switched-off layers never become visible', async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false })
+    doc.addPage([200, 150])
+    const ocgRef = doc.context.register(doc.context.obj({ Type: 'OCG', Name: 'HiddenLayer' }))
+    doc.catalog.set(
+      PDFName.of('OCProperties'),
+      doc.context.obj({ OCGs: [ocgRef], D: { OFF: [ocgRef] } }),
+    )
+    const bytes = new Uint8Array(await doc.save({ useObjectStreams: false }))
+
+    await expect(scrubPdf(bytes)).rejects.toMatchObject({
+      name: 'PdfProcessError',
+      reason: 'pdf_hidden_layers',
+    })
   })
 
   it('preserves page count, page dimensions, and vector font layer up to 5 pages', async () => {

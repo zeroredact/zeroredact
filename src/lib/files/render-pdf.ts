@@ -2,15 +2,18 @@ import { FREE_MAX_PDF_PAGES, type Redactions } from '~/types/files'
 import { loadPdfLib, loadPdfjs } from './browser-libs'
 import { buildImagePdf, type ImagePage } from './image-pdf'
 import { hasPdfTextLayer, inspectPdf } from './inspect-pdf'
-import { boxToPixels } from './redact'
+import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact'
 import { PdfProcessError, isEncryptedPdfError } from './scrub-pdf'
 
-// PDF rendering for preview + pixel-burned redaction (`redactPdf`).
+// PDF rendering for preview, pixel-burned redaction (`redactPdf`), and zero-box page flattening.
 // Page indices across `PdfHandle.renderPage` and `Redactions` are strictly 0-based (`0 .. pageCount - 1`).
 
-/** Longest rendered pixel dimension per page during final PDF redaction (~200 dpi on Letter/A4). */
+/** Longest rendered pixel dimension per page during final PDF flattening/redaction (~200 dpi on Letter/A4). */
 const FINAL_MAX_SIDE = 2200
 const JPEG_QUALITY = 0.85
+
+/** Per-image pixel ceiling passed to `pdf.js` (4096 x 4096) to bound embedded image allocations. */
+const PDFJS_MAX_EMBEDDED_IMAGE_PIXELS = 16_777_216
 
 export type PdfHandle = {
   pageCount: number
@@ -41,8 +44,19 @@ type InternalPdfHandle = PdfHandle & {
 
 async function openPdfInternal(bytes: Uint8Array): Promise<InternalPdfHandle> {
   const pdfjs = await loadPdfjs()
-  // Hand pdf.js a defensive copy (`bytes.slice()`) because its worker transfers/detaches the ArrayBuffer.
-  const task = pdfjs.getDocument({ data: bytes.slice() })
+  // Hand pdf.js a defensive copy (`bytes.slice()`) with explicit security hardening:
+  // - `enableXfa: false` disables XML Forms Architecture parsing
+  // - `disableAutoFetch` / `disableStream` prevent range/streaming assumptions
+  // - `maxImageSize` bounds embedded raster allocations inside the worker
+  // (Note: pdfjs-dist v6 removed legacy `eval`/`new Function` codegen altogether.)
+  const task = pdfjs.getDocument({
+    data: bytes.slice(),
+    enableXfa: false,
+    disableAutoFetch: true,
+    disableStream: true,
+    isOffscreenCanvasSupported: false,
+    maxImageSize: PDFJS_MAX_EMBEDDED_IMAGE_PIXELS,
+  })
   let pdf: Awaited<typeof task.promise>
   try {
     pdf = await task.promise
@@ -87,7 +101,12 @@ async function openPdfInternal(bytes: Uint8Array): Promise<InternalPdfHandle> {
       if (!context) throw new Error('2D canvas context is unavailable.')
       context.fillStyle = '#fff'
       context.fillRect(0, 0, width, height)
-      await page.render({ canvas, canvasContext: context, viewport }).promise
+      await page.render({
+        canvas,
+        canvasContext: context,
+        viewport,
+        annotationMode: pdfjs.AnnotationMode.ENABLE,
+      }).promise
       return {
         canvas,
         width,
@@ -149,8 +168,9 @@ export type RedactPdfOutput = {
 
 /**
  * Enforces the 5-page Free limit up front (before canvas rasterization), draws every page onto a
- * `<canvas>`, burns solid `#000` boxes into pixels, zeroes Safari canvas memory after each page,
- * rebuilds an image-only PDF, and verifies zero metadata + zero remaining font/text layers.
+ * `<canvas>`, burns any solid `#000` boxes into pixels (with DCT bleed padding), zeroes Safari
+ * canvas memory after each page, rebuilds an image-only PDF, and verifies zero metadata + zero
+ * remaining font/text layers. Passing `{}` flattens all pages cleanly with 0 boxes.
  */
 export async function redactPdf(
   bytes: Uint8Array,
@@ -197,7 +217,7 @@ export async function redactPdf(
   if (typeof document === 'undefined') {
     throw new PdfProcessError(
       'pdf_unreadable',
-      'Browser canvas rendering is required to burn pixel redactions into PDF pages.',
+      'Browser canvas rendering is required to flatten or burn pixel redactions into PDF pages.',
     )
   }
 
@@ -222,7 +242,7 @@ export async function redactPdf(
         if (!context) throw new Error('2D canvas context is unavailable.')
         context.fillStyle = '#000'
         for (const box of redactions[index] ?? []) {
-          const r = boxToPixels(box, width, height)
+          const r = boxToPixels(box, width, height, JPEG_REDACT_PAD_PX)
           context.fillRect(r.x, r.y, r.w, r.h)
         }
         pages.push({ jpeg: await canvasToJpeg(canvas), widthPt, heightPt })

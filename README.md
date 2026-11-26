@@ -1,19 +1,28 @@
 # ZeroRedact
 
-100% client-side PDF and photo metadata scrubber and pixel-burned redactor.
+Client-side PDF and photo metadata scrubber, page flattener, and pixel-burned redactor.
 
-## Privacy & Security Architecture
+## Security & Privacy Architecture
 
-- **Verifiable Zero-Upload (`connect-src 'none'`)**: Enforced via `<meta http-equiv="Content-Security-Policy">` in `index.html` and HTTP headers in `public/_headers`. The browser is cryptographically and policy-blocked from opening `fetch`, `XHR`, `WebSocket`, or `EventSource` connections.
-- **Offline-Ready PWA**: Self-hosted Inter Variable font and bundled `pdf.js` / `pdf-lib` assets run entirely from same-origin static files and work in Airplane Mode.
-- **Byte-Level Verification**: Every scrubbed image (`inspectImage`) and rebuilt PDF (`inspectPdf`) is verified against a strict binary/structural allowlist before download is enabled.
-- **Pixel-Burned Redaction**: Drawing redaction boxes rasterizes pages onto `<canvas>`, burns solid `#000` pixels over sensitive regions, zeroes backing canvas memory immediately, and outputs an image-only JPEG or PDF with zero underlying text or font layers.
+- **HTTP CSP Covering Both Page & Web Workers (`public/_headers`)**:
+  - Dedicated Web Workers (`pdf.worker.min-*.mjs`) are **not** governed by `<meta http-equiv="Content-Security-Policy">` tags — they require an HTTP `Content-Security-Policy` response header on the worker script itself.
+  - `public/_headers` (and `vite.config.ts` in `pnpm preview`) serves `connect-src 'none'` on `/*` (covering HTML, JS bundles, and `pdf.worker.min-*.mjs`), while detaching and scoping `default-src 'none'; script-src 'self'; connect-src 'self'` strictly to `/sw.js` so offline precaching works without breaking page loads.
+- **Honest Browser CSP Boundaries**:
+  - HTTP `connect-src 'none'` blocks `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, and `sendBeacon` in both the main document and the `pdf.js` worker.
+  - Browser CSP cannot block WebRTC STUN/ICE UDP candidates or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable local dependency tree (`react`, `pdf-lib`, `pdfjs-dist`), zero `RTCPeerConnection` usage, and zero external links.
+- **PDF Hidden-Content Detection & Page Flattening**:
+  - **Flatten Pages to Pixels (0 boxes)** and **Pixel-Burned Redaction (≥ 1 box)** rasterize every page onto `<canvas>` and rebuild an image-only PDF with zero fonts, zero selectable text, zero hidden layers, and zero off-crop content.
+  - Detects `/OCProperties` (switched-off layers that become visible if metadata-scrubbed without flattening), `CropBox`/`TrimBox` < `MediaBox`, invisible OCR text (`3 Tr`), and masked/alternate images — automatically defaulting to **Flatten Pages** (`scrubPdf` fails closed on `/OCProperties`).
+- **Pre-Decode Image Dimension Guardrails**:
+  - Reads JPEG (`SOFn`), PNG (`IHDR`), and WebP (`VP8X`/`VP8 `/`VP8L`) dimensions directly from container headers _before_ calling `createImageBitmap`, rejecting > 50 MP or > 12,000 px decompression bombs in `< 0.1 ms` and releasing full-resolution preview bitmaps immediately after painting.
+- **PII-Free Generic Filenames**:
+  - Defaults to generic download filenames (`redacted-document.pdf`, `flattened-document.pdf`, `clean-photo.jpg`) with an inline custom rename field so sensitive input filenames never leak by default.
 
 ## Free Version Limits
 
 - **1 file at a time** (JPEG, PNG, WebP, or unencrypted PDF)
 - **Up to 5 pages** per PDF
-- **Up to 25 MiB** input file size
+- **Up to 25 MiB** compressed input size (`<= 50 MP` / `12,000 px` per image side)
 
 ## Development
 
@@ -23,6 +32,7 @@ pnpm dev          # Start Vite dev server
 pnpm typecheck    # TypeScript strict check
 pnpm lint         # ESLint check
 pnpm test         # Vitest unit tests
-pnpm build        # Production static build + offline SW manifest
-pnpm test:e2e     # Playwright Chromium E2E suite against vite preview
+pnpm build        # Production static build + content-hashed SW manifest
+pnpm preview      # Serve dist/ with public/_headers HTTP CSP applied
+pnpm test:e2e     # Playwright Chromium E2E suite against HTTP-CSP preview server
 ```

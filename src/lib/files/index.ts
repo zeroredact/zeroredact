@@ -1,15 +1,30 @@
 export { loadPdfLib, loadPdfjs } from './browser-libs'
 export { sha256Hex } from './hash'
 export { buildImagePdf, type ImagePage } from './image-pdf'
-export { JPEG_SOF, inspectImage, jpegAppSegment, sniffMime } from './inspect-image'
-export { countPdfRevisions, hasPdfTextLayer, inspectPdf } from './inspect-pdf'
 export {
+  JPEG_SOF,
+  inspectImage,
+  jpegAppSegment,
+  readImageDimensions,
+  sniffMime,
+} from './inspect-image'
+export {
+  FORBIDDEN_NAMES,
+  countPdfRevisions,
+  decodePdfName,
+  hasPdfTextLayer,
+  inspectPdf,
+  splitPdfStreams,
+} from './inspect-pdf'
+export {
+  buildGenericFileName,
   buildOutputFileName,
   processFile,
+  sanitizeFileStem,
   validateInputBytes,
   type ValidateInputResult,
 } from './process-file'
-export { boxToPixels, countBoxes, normalizeBox, pointInRect } from './redact'
+export { JPEG_REDACT_PAD_PX, boxToPixels, countBoxes, normalizeBox, pointInRect } from './redact'
 export { openPdf, redactPdf, type PdfHandle, type RedactPdfOutput } from './render-pdf'
 export {
   SAMPLE_DIRTY_PDF_NAME,

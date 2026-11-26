@@ -1,5 +1,13 @@
 import type { PDFDict as PdfDictType } from 'pdf-lib'
-import type { InspectResult, MetadataField } from '~/types/files'
+import type { InspectResult, MetadataField, PdfContentRisk } from '~/types/files'
+import {
+  FORBIDDEN_NAMES,
+  countPdfRevisions,
+  decodePdfName,
+  hasPdfTextLayer,
+  inspectPdf,
+  splitPdfStreams,
+} from '~/lib/files/inspect-pdf'
 import { inflateZlibBounded, parseImageMetadata, parseXmpPacket } from './parse-image-meta'
 
 export interface PdfMetadataParseResult {
@@ -9,63 +17,12 @@ export interface PdfMetadataParseResult {
   revisionCount: number
   dirtyEmbeddedJpegCount: number
   hasTextLayer: boolean
+  pdfContentRisks: PdfContentRisk[]
 }
 
-const CLEAN_RESULT: InspectResult = { ok: true }
-const malformed = (detail: string): InspectResult => ({ ok: false, reason: 'malformed', detail })
 const dirty = (detail: string): InspectResult => ({ ok: false, reason: 'metadata', detail })
 
 const latin1Decoder = new TextDecoder('latin1')
-
-const FORBIDDEN_PDF_NAMES = new Set([
-  'ObjStm',
-  'Encrypt',
-  'Info',
-  'Metadata',
-  'PieceInfo',
-  'LastModified',
-  'ID',
-  'JavaScript',
-  'JS',
-  'OpenAction',
-  'AA',
-  'Launch',
-  'EmbeddedFile',
-  'EmbeddedFiles',
-  'RichMedia',
-  'XFA',
-  'AcroForm',
-  'Annots',
-  'URI',
-  'Names',
-  'Outlines',
-  'Author',
-  'Producer',
-  'Creator',
-  'CreationDate',
-  'ModDate',
-  'Title',
-  'Subject',
-  'Keywords',
-])
-
-const NAME_RE = /\/([^\s()<>[\]{}/%]*)/g
-const OBJ_HEADER_RE = /\d+\s+\d+\s+obj\b/g
-
-const decodePdfNameToken = (raw: string): string =>
-  raw.replace(/#([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-
-const countSubstring = (haystack: string, needle: string): number => {
-  let n = 0
-  for (
-    let at = haystack.indexOf(needle);
-    at !== -1;
-    at = haystack.indexOf(needle, at + needle.length)
-  ) {
-    n++
-  }
-  return n
-}
 
 /**
  * Formats PDF `D:YYYYMMDDHHmmSSOHH'mm'` strings into readable timestamps
@@ -102,159 +59,6 @@ export function formatPdfDate(raw: string): string {
   return `${datePart} ${hour}:${minute}:${second}${tzSuffix}`
 }
 
-interface PdfStreamSpan {
-  dict: string
-  start: number
-  end: number
-}
-
-function splitPdfOutsideAndStreams(
-  text: string,
-): { segments: string[]; streams: PdfStreamSpan[] } | null {
-  const segments: string[] = []
-  const streams: PdfStreamSpan[] = []
-  let from = 0
-
-  for (;;) {
-    let at = text.indexOf('stream', from)
-    let bodyStart = -1
-    while (at !== -1) {
-      const isEnd = at >= 3 && text.startsWith('endstream', at - 3)
-      const afterDict = /(>>\s*)$/.test(text.slice(Math.max(0, at - 16), at))
-      if (!isEnd && afterDict) {
-        if (text.startsWith('\r\n', at + 6)) bodyStart = at + 8
-        else if (text[at + 6] === '\n') bodyStart = at + 7
-        if (bodyStart !== -1) break
-      }
-      at = text.indexOf('stream', at + 6)
-    }
-
-    if (at === -1) {
-      segments.push(text.slice(from))
-      return { segments, streams }
-    }
-
-    const before = text.slice(from, at)
-    segments.push(before)
-    let headerAt = 0
-    for (const header of before.matchAll(OBJ_HEADER_RE)) {
-      headerAt = (header.index ?? 0) + header[0].length
-    }
-    const dict = before.slice(headerAt)
-
-    let end = -1
-    const lengthMatch = /\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(dict)
-    if (lengthMatch?.[1]) {
-      const candidate = bodyStart + Number(lengthMatch[1])
-      if (/^(\r\n|\n|\r)?endstream/.test(text.slice(candidate, candidate + 12))) {
-        end = candidate
-      }
-    }
-    if (end === -1) end = text.indexOf('endstream', bodyStart)
-    if (end === -1) return null
-
-    streams.push({ dict, start: bodyStart, end })
-    from = text.indexOf('endstream', end) + 9
-  }
-}
-
-interface RawPdfScan {
-  rawInspection: InspectResult
-  revisionCount: number
-  rawHasTextLayer: boolean
-}
-
-function scanRawPdfStructure(bytes: Uint8Array, text: string): RawPdfScan {
-  if (!text.startsWith('%PDF-')) {
-    return { rawInspection: malformed('not a PDF'), revisionCount: 0, rawHasTextLayer: false }
-  }
-
-  const rawHasTextLayer = /\/BaseFont\b/.test(text) || /\/Type\s*\/Font\b/.test(text)
-  const hasValidEof = /%%EOF\s*$/.test(text.slice(-1024))
-  const parts = splitPdfOutsideAndStreams(text)
-
-  if (!parts) {
-    return {
-      rawInspection: malformed('unterminated stream'),
-      revisionCount: Math.max(1, countSubstring(text, 'startxref')),
-      rawHasTextLayer,
-    }
-  }
-
-  const outside = parts.segments.join('\n')
-  const startxrefCount = countSubstring(outside, 'startxref')
-  const revisionCount = Math.max(1, startxrefCount)
-
-  if (!hasValidEof) {
-    return { rawInspection: malformed('no end-of-file marker'), revisionCount, rawHasTextLayer }
-  }
-  if (startxrefCount === 0) {
-    return { rawInspection: malformed('no cross-reference'), revisionCount: 0, rawHasTextLayer }
-  }
-  if (startxrefCount > 1) {
-    return {
-      rawInspection: dirty(`${startxrefCount} revisions`),
-      revisionCount: startxrefCount,
-      rawHasTextLayer,
-    }
-  }
-
-  const outsideTextLayer = /\/BaseFont\b/.test(outside) || /\/Type\s*\/Font\b/.test(outside)
-
-  for (const match of outside.matchAll(NAME_RE)) {
-    const name = decodePdfNameToken(match[1] ?? '')
-    if (FORBIDDEN_PDF_NAMES.has(name)) {
-      return {
-        rawInspection: dirty(name),
-        revisionCount: 1,
-        rawHasTextLayer: rawHasTextLayer || outsideTextLayer,
-      }
-    }
-  }
-
-  for (const stream of parts.streams) {
-    const names: string[] = []
-    for (const match of stream.dict.matchAll(NAME_RE)) {
-      const name = decodePdfNameToken(match[1] ?? '')
-      if (FORBIDDEN_PDF_NAMES.has(name)) {
-        return {
-          rawInspection: dirty(name),
-          revisionCount: 1,
-          rawHasTextLayer: rawHasTextLayer || outsideTextLayer,
-        }
-      }
-      names.push(name)
-    }
-    if (names.includes('JPXDecode')) {
-      return {
-        rawInspection: dirty('JPXDecode'),
-        revisionCount: 1,
-        rawHasTextLayer: rawHasTextLayer || outsideTextLayer,
-      }
-    }
-    if (names.includes('DCTDecode')) {
-      const filterMatch = /\/Filter\s*(\[[^\]]*\]|\/[^\s()<>[\]{}/%]+)/.exec(stream.dict)
-      const filters = filterMatch?.[1]
-        ? [...filterMatch[1].matchAll(NAME_RE)].map((m) => decodePdfNameToken(m[1] ?? ''))
-        : ['DCTDecode']
-      if (filters.length !== 1) {
-        return {
-          rawInspection: dirty('multi-filter DCTDecode'),
-          revisionCount: 1,
-          rawHasTextLayer: rawHasTextLayer || outsideTextLayer,
-        }
-      }
-    }
-  }
-
-  void bytes
-  return {
-    rawInspection: CLEAN_RESULT,
-    revisionCount: 1,
-    rawHasTextLayer: rawHasTextLayer || outsideTextLayer,
-  }
-}
-
 const INFO_FIELD_CONFIG: Record<
   string,
   { label: string; category: MetadataField['category']; sensitive?: boolean; isDate?: boolean }
@@ -280,17 +84,31 @@ const INFO_ORDER = [
   'ModDate',
 ]
 
+function boxesDiffer(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    Math.abs(a.x - b.x) > 0.5 ||
+    Math.abs(a.y - b.y) > 0.5 ||
+    Math.abs(a.width - b.width) > 0.5 ||
+    Math.abs(a.height - b.height) > 0.5
+  )
+}
+
 /**
- * Inspects a PDF using `pdf-lib` + structural byte scanning to surface `/Info` metadata,
- * incremental-save revisions, XMP streams, external `/URI` links, scripts/actions,
- * form fields, embedded attachments, embedded JPEG EXIF/GPS, and font/text layers.
+ * Inspects a PDF using `pdf-lib` + stateful lexical byte scanning to surface `/Info` metadata,
+ * incremental-save revisions, XMP streams, external `/URI` links, scripts/actions, form fields,
+ * embedded attachments, GeoPDF coordinates, `/OPI` paths, embedded JPEG EXIF/GPS, font/text layers,
+ * AND hidden-content risks (`/OCProperties` layers, cropped pages, invisible `3 Tr` OCR text,
+ * masked/alternate images).
  */
 export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataParseResult> {
   const rawText = latin1Decoder.decode(bytes)
-  const rawScan = scanRawPdfStructure(bytes, rawText)
-  let rawInspection = rawScan.rawInspection
-  const revisionCount = rawScan.revisionCount
-  let hasTextLayer = rawScan.rawHasTextLayer
+  let rawInspection = inspectPdf(bytes)
+  const rawRevisions = countPdfRevisions(bytes)
+  const revisionCount = rawText.startsWith('%PDF-') ? Math.max(1, rawRevisions) : 0
+  let hasTextLayer = hasPdfTextLayer(bytes)
   let dirtyEmbeddedJpegCount = 0
   let pageCount = 1
 
@@ -301,6 +119,14 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
     if (!trimmed || seenIds.has(field.id)) return
     seenIds.add(field.id)
     fields.push({ ...field, value: trimmed })
+  }
+
+  const pdfContentRisks: PdfContentRisk[] = []
+  const seenRiskCodes = new Set<PdfContentRisk['code']>()
+  const pushRisk = (risk: PdfContentRisk) => {
+    if (seenRiskCodes.has(risk.code)) return
+    seenRiskCodes.add(risk.code)
+    pdfContentRisks.push(risk)
   }
 
   if (revisionCount > 1) {
@@ -326,6 +152,7 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
     PDFHexString,
   } = pdfLib
 
+  let doc: Awaited<ReturnType<typeof PDFDocument.load>> | null = null
   const decodeTextObj = (obj: unknown): string | null => {
     const resolved = doc ? doc.context.lookup(obj as never) : obj
     if (resolved instanceof PDFString || resolved instanceof PDFHexString) {
@@ -334,7 +161,6 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
     return null
   }
 
-  let doc: Awaited<ReturnType<typeof PDFDocument.load>> | null = null
   try {
     doc = await PDFDocument.load(bytes, {
       ignoreEncryption: true,
@@ -346,7 +172,34 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
   }
 
   if (doc) {
-    // 1. Extract /Info dictionary fields (preserving exact strings and custom keys)
+    // 1. Check page crop/trim/bleed/art boxes against MediaBox for non-destructive cropping
+    const pages = doc.getPages()
+    const croppedPageNumbers: number[] = []
+    for (let idx = 0; idx < pages.length; idx++) {
+      const p = pages[idx]!
+      const media = p.getMediaBox()
+      const crop = p.getCropBox()
+      const trim = p.getTrimBox()
+      const bleed = p.getBleedBox()
+      const art = p.getArtBox()
+      if (
+        boxesDiffer(media, crop) ||
+        boxesDiffer(media, trim) ||
+        boxesDiffer(media, bleed) ||
+        boxesDiffer(media, art)
+      ) {
+        croppedPageNumbers.push(idx + 1)
+      }
+    }
+    if (croppedPageNumbers.length > 0) {
+      pushRisk({
+        code: 'cropped_pages',
+        title: 'Non-destructive page crop detected',
+        detail: `Page ${croppedPageNumbers.join(', ')} defines a CropBox/TrimBox different from MediaBox. Content outside the visible crop stays inside the PDF unless flattened to pixels.`,
+      })
+    }
+
+    // 2. Extract /Info dictionary fields
     const infoRef = doc.context.trailerInfo.Info
     const infoDict = infoRef ? doc.context.lookupMaybe(infoRef, PDFDict) : undefined
     if (infoDict) {
@@ -384,7 +237,7 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
       }
     }
 
-    // 2. Walk indirect objects to inspect XMP, URIs/Annots, Actions/JS, Forms, EmbeddedFiles, Fonts, and JPEGs
+    // 3. Walk catalog & indirect objects
     const discoveredUris = new Set<string>()
     const scriptFindings = new Set<string>()
     const attachmentNames = new Set<string>()
@@ -392,10 +245,24 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
     let sawAcroForm = false
     let sawXfa = false
     let sawEmbeddedFilesTree = false
+    let sawOptionalContentLayers = false
+    let sawGeoPdf = false
+    let sawOpi = false
+    let sawStructTree = false
+    let sawAlternates = false
+    let sawMaskedImages = false
+    let sawInvisibleText = false
     let xmpIndex = 0
     let jpegStreamNumber = 0
     let lastModifiedValue: string | null = null
     let sawPieceInfo = false
+
+    const dictHasDecodedKey = (dict: PdfDictType, target: string): boolean => {
+      for (const [k] of dict.entries()) {
+        if (k.decodeText() === target) return true
+      }
+      return false
+    }
 
     const inspectActionDict = (dict: PdfDictType, where: string) => {
       const subtype = dict.lookupMaybe(PDFName.of('S'), PDFName)?.decodeText()
@@ -403,7 +270,7 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
       if (subtype === 'JavaScript' || jsVal !== null) {
         const preview = jsVal ? `: ${jsVal.slice(0, 80)}` : ''
         scriptFindings.add(`${where} JavaScript${preview}`)
-      } else if (subtype === 'Launch' || dict.has(PDFName.of('Launch'))) {
+      } else if (subtype === 'Launch' || dictHasDecodedKey(dict, 'Launch')) {
         scriptFindings.add(`${where} Launch action`)
       } else if (subtype === 'URI') {
         const uri = decodeTextObj(dict.get(PDFName.of('URI')))
@@ -413,7 +280,14 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
       }
     }
 
-    if (doc.catalog.has(PDFName.of('OpenAction'))) {
+    if (
+      dictHasDecodedKey(doc.catalog, 'OCProperties') ||
+      dictHasDecodedKey(doc.catalog, 'OC') ||
+      dictHasDecodedKey(doc.catalog, 'OCGs')
+    ) {
+      sawOptionalContentLayers = true
+    }
+    if (dictHasDecodedKey(doc.catalog, 'OpenAction')) {
       const openAct = doc.catalog.lookup(PDFName.of('OpenAction'))
       if (openAct instanceof PDFDict) {
         inspectActionDict(openAct, 'Catalog /OpenAction')
@@ -421,29 +295,77 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
         scriptFindings.add('Catalog /OpenAction')
       }
     }
-    if (doc.catalog.has(PDFName.of('AA'))) {
+    if (dictHasDecodedKey(doc.catalog, 'AA')) {
       scriptFindings.add('Catalog additional actions (/AA)')
     }
-    if (doc.catalog.has(PDFName.of('AcroForm'))) {
+    if (dictHasDecodedKey(doc.catalog, 'AcroForm')) {
       sawAcroForm = true
       const acro = doc.catalog.lookup(PDFName.of('AcroForm'))
-      if (acro instanceof PDFDict && acro.has(PDFName.of('XFA'))) sawXfa = true
+      if (acro instanceof PDFDict && dictHasDecodedKey(acro, 'XFA')) sawXfa = true
+    }
+    if (dictHasDecodedKey(doc.catalog, 'StructTreeRoot')) {
+      sawStructTree = true
     }
 
-    for (const [, object] of doc.context.enumerateIndirectObjects()) {
+    // Collect page content stream refs so we can scan for invisible OCR text (`3 Tr`)
+    const contentStreamRefs = new Set<string>()
+    for (const p of pages) {
+      const contentsObj = p.node.get(PDFName.of('Contents'))
+      if (contentsObj) {
+        const resolved = doc.context.lookup(contentsObj)
+        if (resolved instanceof PDFArray) {
+          for (const item of resolved.asArray()) contentStreamRefs.add(item.toString())
+        } else {
+          contentStreamRefs.add(contentsObj.toString())
+        }
+      }
+    }
+
+    for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
       const dict =
         object instanceof PDFStream ? object.dict : object instanceof PDFDict ? object : undefined
       if (!dict) continue
 
+      const decodedKeys = new Set<string>()
+      for (const [k] of dict.entries()) decodedKeys.add(k.decodeText())
+
       const typeName = dict.lookupMaybe(PDFName.of('Type'), PDFName)?.decodeText()
       const subtypeName = dict.lookupMaybe(PDFName.of('Subtype'), PDFName)?.decodeText()
 
-      // Font / text layer detection (catches fonts stored inside compressed /ObjStm too!)
       if (
-        typeName === 'Font' ||
-        dict.has(PDFName.of('BaseFont')) ||
-        dict.has(PDFName.of('FontDescriptor'))
+        decodedKeys.has('OCProperties') ||
+        decodedKeys.has('OC') ||
+        decodedKeys.has('OCGs') ||
+        typeName === 'OCG'
       ) {
+        sawOptionalContentLayers = true
+      }
+
+      if (
+        decodedKeys.has('VP') ||
+        decodedKeys.has('Measure') ||
+        decodedKeys.has('GPTS') ||
+        decodedKeys.has('LPTS') ||
+        decodedKeys.has('PtData') ||
+        typeName === 'Measure' ||
+        typeName === 'Viewport'
+      ) {
+        sawGeoPdf = true
+      }
+
+      if (decodedKeys.has('OPI')) sawOpi = true
+      if (decodedKeys.has('StructTreeRoot') || decodedKeys.has('StructParents'))
+        sawStructTree = true
+      if (decodedKeys.has('Alternates')) {
+        sawAlternates = true
+        sawMaskedImages = true
+      }
+      if (subtypeName === 'Image' && (decodedKeys.has('SMask') || decodedKeys.has('Mask'))) {
+        sawMaskedImages = true
+      }
+
+      // Font / text layer detection (catches fonts stored inside compressed /ObjStm too)
+      if (typeName === 'Font' || decodedKeys.has('BaseFont') || decodedKeys.has('FontDescriptor')) {
         hasTextLayer = true
       }
       const resources = dict.lookupMaybe(PDFName.of('Resources'), PDFDict)
@@ -454,17 +376,15 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
         }
       }
 
-      // Page / object /LastModified & /PieceInfo
-      if (lastModifiedValue === null && dict.has(PDFName.of('LastModified'))) {
+      if (lastModifiedValue === null && decodedKeys.has('LastModified')) {
         const lm = decodeTextObj(dict.get(PDFName.of('LastModified')))
         if (lm) lastModifiedValue = formatPdfDate(lm)
       }
-      if (dict.has(PDFName.of('PieceInfo'))) {
+      if (decodedKeys.has('PieceInfo')) {
         sawPieceInfo = true
       }
 
-      // Annotations & external /URI targets
-      if (dict.has(PDFName.of('Annots'))) {
+      if (decodedKeys.has('Annots')) {
         const annots = dict.lookup(PDFName.of('Annots'))
         if (annots instanceof PDFArray && annots.size() > 0) {
           sawAnnotWithoutUri = true
@@ -477,38 +397,31 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
           inspectActionDict(action, 'Annotation')
         }
       }
-      if (dict.has(PDFName.of('URI'))) {
+      if (decodedKeys.has('URI')) {
         const uri = decodeTextObj(dict.get(PDFName.of('URI')))
         if (uri) discoveredUris.add(uri)
       }
 
-      // Scripts & actions anywhere in indirect dicts
-      if (dict.has(PDFName.of('OpenAction'))) {
+      if (decodedKeys.has('OpenAction')) {
         const oa = dict.lookup(PDFName.of('OpenAction'))
         if (oa instanceof PDFDict) inspectActionDict(oa, 'OpenAction')
         else scriptFindings.add('OpenAction')
       }
-      if (dict.has(PDFName.of('AA'))) {
+      if (decodedKeys.has('AA')) {
         scriptFindings.add('Additional actions (/AA)')
       }
-      if (
-        subtypeName === 'JavaScript' ||
-        dict.has(PDFName.of('JS')) ||
-        dict.has(PDFName.of('JavaScript'))
-      ) {
+      if (subtypeName === 'JavaScript' || decodedKeys.has('JS') || decodedKeys.has('JavaScript')) {
         inspectActionDict(dict, 'Document')
       }
-      if (subtypeName === 'Launch' || dict.has(PDFName.of('Launch'))) {
+      if (subtypeName === 'Launch' || decodedKeys.has('Launch')) {
         scriptFindings.add('Launch action (/Launch)')
       }
 
-      // AcroForm / XFA
-      if (dict.has(PDFName.of('AcroForm'))) sawAcroForm = true
-      if (dict.has(PDFName.of('XFA'))) sawXfa = true
+      if (decodedKeys.has('AcroForm')) sawAcroForm = true
+      if (decodedKeys.has('XFA')) sawXfa = true
 
-      // Embedded file attachments (/Filespec, /EmbeddedFiles, /EmbeddedFile)
-      if (dict.has(PDFName.of('EmbeddedFiles'))) sawEmbeddedFilesTree = true
-      if (typeName === 'Filespec' || dict.has(PDFName.of('EF'))) {
+      if (decodedKeys.has('EmbeddedFiles')) sawEmbeddedFilesTree = true
+      if (typeName === 'Filespec' || decodedKeys.has('EF')) {
         const fileName =
           decodeTextObj(dict.get(PDFName.of('UF'))) ?? decodeTextObj(dict.get(PDFName.of('F')))
         if (fileName) attachmentNames.add(fileName)
@@ -518,7 +431,6 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
         sawEmbeddedFilesTree = true
       }
 
-      // Stream inspection: XMP /Metadata & Embedded /DCTDecode JPEGs
       if (object instanceof PDFRawStream) {
         const filterObj = dict.lookup(PDFName.of('Filter'))
         const filterNames =
@@ -530,14 +442,15 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
                   .map((entry) =>
                     entry instanceof PDFName
                       ? entry.decodeText()
-                      : entry.toString().replace(/^\//, ''),
+                      : decodePdfName(entry.toString().replace(/^\//, '')),
                   )
               : []
 
         if (typeName === 'Metadata' || subtypeName === 'XML') {
           const rawContents = object.getContents()
           const xmlBytes =
-            filterNames.length === 1 && filterNames[0] === 'FlateDecode'
+            filterNames.length === 1 &&
+            (filterNames[0] === 'FlateDecode' || filterNames[0] === 'Fl')
               ? ((await inflateZlibBounded(rawContents)) ?? rawContents)
               : rawContents
           const xmpFields = parseXmpPacket(xmlBytes, 'PDF XMP /Metadata', {
@@ -545,7 +458,7 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
           })
           xmpIndex++
           for (const xf of xmpFields) pushField(xf)
-        } else if (filterNames.some((n) => n === 'DCTDecode')) {
+        } else if (filterNames.some((n) => n === 'DCTDecode' || n === 'DCT')) {
           jpegStreamNumber++
           const sourceLabel = `Embedded JPEG #${jpegStreamNumber}`
           if (filterNames.length === 1) {
@@ -575,11 +488,104 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
               sensitive: true,
             })
           }
+        } else if (!sawInvisibleText && contentStreamRefs.has(ref.toString())) {
+          const rawContents = object.getContents()
+          const streamBytes =
+            filterNames.length === 1 &&
+            (filterNames[0] === 'FlateDecode' || filterNames[0] === 'Fl')
+              ? await inflateZlibBounded(rawContents, 512 * 1024)
+              : filterNames.length === 0
+                ? rawContents
+                : null
+          if (streamBytes) {
+            const contentText = latin1Decoder.decode(streamBytes)
+            if (/(?:^|[\s[\]()<>])3\s+Tr(?=[\s[\]()<>/]|$)/.test(contentText)) {
+              sawInvisibleText = true
+            }
+          }
         }
       }
     }
 
-    // Emit collected structural findings
+    if (sawOptionalContentLayers) {
+      pushRisk({
+        code: 'optional_content_layers',
+        title: 'Switched-off / toggleable PDF layers (/OCProperties) detected',
+        detail:
+          'Stripping layer metadata without flattening causes PDF viewers to display content inside switched-off layers. Flatten Pages mode is required.',
+        requiresFlatten: true,
+      })
+      pushField({
+        id: 'pdf.ocproperties',
+        category: 'embedded',
+        label: 'Optional Content Layers (/OCProperties)',
+        value: 'Toggleable / hidden PDF layers present (flattening required)',
+        source: 'PDF Catalog / Layers',
+        sensitive: true,
+      })
+    }
+
+    if (sawInvisibleText) {
+      pushRisk({
+        code: 'invisible_text_layer',
+        title: 'Invisible text layer (OCR / 3 Tr) detected',
+        detail:
+          'Hidden searchable text exists underneath page graphics and remains copyable unless pages are flattened to pixels.',
+      })
+    }
+
+    if (sawMaskedImages) {
+      pushRisk({
+        code: 'masked_or_alternate_images',
+        title: 'Masked or alternate embedded images detected',
+        detail:
+          'Images using /SMask, /Mask, or /Alternates may retain cropped or unmasked source pixels unless pages are flattened.',
+      })
+    }
+
+    if (sawAlternates) {
+      pushField({
+        id: 'pdf.alternates',
+        category: 'embedded',
+        label: 'Alternate Image Streams (/Alternates)',
+        value: 'Secondary image representations attached to XObject',
+        source: 'PDF Image XObject',
+        sensitive: true,
+      })
+    }
+
+    if (sawGeoPdf) {
+      pushField({
+        id: 'pdf.geopdf',
+        category: 'location',
+        label: 'Geospatial Coordinates (/VP / /Measure)',
+        value: 'Embedded map viewport / GPTS coordinate metadata present',
+        source: 'PDF Page /VP',
+        sensitive: true,
+      })
+    }
+
+    if (sawOpi) {
+      pushField({
+        id: 'pdf.opi',
+        category: 'embedded',
+        label: 'Prepress File Path (/OPI)',
+        value: 'Open Prepress Interface external file dictionary present',
+        source: 'PDF XObject /OPI',
+        sensitive: true,
+      })
+    }
+
+    if (sawStructTree) {
+      pushField({
+        id: 'pdf.structTree',
+        category: 'document',
+        label: 'Tagged Structure Tree (/StructTreeRoot)',
+        value: 'Logical structure / marked-content tree present',
+        source: 'PDF Catalog',
+      })
+    }
+
     let uriIdx = 0
     for (const uri of discoveredUris) {
       pushField({
@@ -666,10 +672,10 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
       })
     }
   } else {
-    // Fallback raw scan if pdf-lib could not parse a hand-crafted or damaged PDF
-    const outside = splitPdfOutsideAndStreams(rawText)?.segments.join('\n') ?? rawText
+    // Fallback scan if pdf-lib could not parse a hand-crafted or damaged PDF
+    const outside = splitPdfStreams(rawText)?.segments.join('\n') ?? rawText
     for (const key of INFO_ORDER) {
-      const m = new RegExp(`\\/${key}\\s*\\(([^)]*)\\)`).exec(outside)
+      const m = new RegExp(`\\/${key}\\s*\\(([^)]*)\\)`).exec(rawText)
       if (m?.[1]) {
         const cfg = INFO_FIELD_CONFIG[key]!
         pushField({
@@ -682,20 +688,7 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
         })
       }
     }
-    if (/\/URI\s*\(([^)]+)\)/.test(outside)) {
-      const m = /\/URI\s*\(([^)]+)\)/.exec(outside)
-      if (m?.[1]) {
-        pushField({
-          id: 'pdf.uri.0',
-          category: 'annotations',
-          label: 'External Link (/URI)',
-          value: m[1],
-          source: 'PDF Annotation',
-          sensitive: true,
-        })
-      }
-    }
-    if (/\/(JavaScript|JS|OpenAction|AA|Launch)\b/.test(outside)) {
+    if (/\/(?:JavaScript|JS|OpenAction|AA|Launch)(?![A-Za-z0-9])/.test(outside)) {
       pushField({
         id: 'pdf.script.0',
         category: 'scripts',
@@ -705,9 +698,31 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
         sensitive: true,
       })
     }
+    if (/\/(?:OCProperties|OC|OCGs)(?![A-Za-z0-9])/.test(outside)) {
+      pushRisk({
+        code: 'optional_content_layers',
+        title: 'Switched-off / toggleable PDF layers (/OCProperties) detected',
+        detail: 'Flatten Pages mode is required to avoid exposing switched-off layers.',
+        requiresFlatten: true,
+      })
+    }
   }
 
-  // Ensure rawInspection reflects any metadata discovered inside compressed object streams
+  // Ensure any remaining forbidden dictionary name found by `inspectPdf` (even if empty/unmapped
+  // above, e.g. empty `/SpiderInfo <<>>`) still surfaces in `fields` so Before/After never drifts.
+  if (!rawInspection.ok && rawInspection.reason === 'metadata' && fields.length === 0) {
+    const rawDetail = rawInspection.detail.replace(/^\//, '')
+    if (FORBIDDEN_NAMES.has(rawDetail) || rawInspection.detail.length > 0) {
+      pushField({
+        id: `pdf.raw.${rawDetail}`,
+        category: 'other',
+        label: `PDF Structure (${rawInspection.detail})`,
+        value: 'Non-allowlisted PDF metadata or structure entry',
+        source: 'PDF Object',
+      })
+    }
+  }
+
   if (rawInspection.ok && fields.length > 0) {
     rawInspection = dirty(fields[0]!.label)
   }
@@ -719,5 +734,6 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
     revisionCount,
     dirtyEmbeddedJpegCount,
     hasTextLayer,
+    pdfContentRisks,
   }
 }

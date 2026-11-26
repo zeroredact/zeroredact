@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, EyeOff, FileCheck, Lock, RotateCcw } from 'lucide-react'
 import { DropZone } from '~/components/DropZone'
 import { MetadataReportPanel, formatByteSize } from '~/components/MetadataReportPanel'
@@ -7,13 +7,15 @@ import { ZeroUploadBadge } from '~/components/ZeroUploadBadge'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import {
+  buildOutputFileName,
+  countBoxes,
   createSampleDirtyPdf,
   createSampleDirtyPhoto,
   inspectImage,
   inspectPdf,
   openPdf,
   processFile,
-  sniffMime,
+  validateInputBytes,
 } from '~/lib/files'
 import { buildPrivacyReport, extractBeforeMetadata } from '~/lib/metadata'
 import {
@@ -22,8 +24,10 @@ import {
   MAX_FILE_MB,
   isImageMime,
   type BeforeMetadataSummary,
+  type OutputMime,
   type PrivacyDiffReport,
   type ProcessFileOutput,
+  type ProcessingMode,
   type Redactions,
   type SupportedMime,
 } from '~/types/files'
@@ -49,10 +53,26 @@ export function App() {
 
   const [doc, setDoc] = useState<LoadedDocument | null>(null)
   const [redactions, setRedactions] = useState<Redactions>({})
+  const [flattenPdf, setFlattenPdf] = useState(false)
+  const [anonymousFileName, setAnonymousFileName] = useState(true)
+  const [customOutputStem, setCustomOutputStem] = useState('')
+
   const [processedOutput, setProcessedOutput] = useState<ProcessFileOutput | null>(null)
   const [privacyReport, setPrivacyReport] = useState<PrivacyDiffReport | null>(null)
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
   const [staleOutput, setStaleOutput] = useState(false)
+
+  // Keep refs to active byte buffers so reset/replace can zero sensitive plaintext in JS heap.
+  const docBytesRef = useRef<Uint8Array | null>(null)
+  const outBytesRef = useRef<Uint8Array | null>(null)
+
+  useEffect(() => {
+    docBytesRef.current = doc?.bytes ?? null
+  }, [doc])
+
+  useEffect(() => {
+    outBytesRef.current = processedOutput?.bytes ?? null
+  }, [processedOutput])
 
   // Revoke object URL whenever replaced or unmounted.
   useEffect(() => {
@@ -68,15 +88,30 @@ export function App() {
     })
   }, [])
 
+  const zeroActiveBuffers = useCallback(() => {
+    if (docBytesRef.current) {
+      docBytesRef.current.fill(0)
+      docBytesRef.current = null
+    }
+    if (outBytesRef.current) {
+      outBytesRef.current.fill(0)
+      outBytesRef.current = null
+    }
+  }, [])
+
   const resetAll = useCallback(() => {
     clearOutputUrl()
+    zeroActiveBuffers()
     setDoc(null)
     setRedactions({})
+    setFlattenPdf(false)
+    setAnonymousFileName(true)
+    setCustomOutputStem('')
     setProcessedOutput(null)
     setPrivacyReport(null)
     setStaleOutput(false)
     setError(null)
-  }, [clearOutputUrl])
+  }, [clearOutputUrl, zeroActiveBuffers])
 
   const loadSingleFile = useCallback(
     async (file: File) => {
@@ -96,17 +131,19 @@ export function App() {
         }
 
         const bytes = new Uint8Array(await file.arrayBuffer())
-        const mime = sniffMime(bytes)
-        if (!mime) {
-          setError(
-            'Unsupported file format. ZeroRedact accepts PDF, JPEG, PNG, and WebP files (verified by magic bytes).',
-          )
+        // Validates magic bytes AND checks image header dimensions BEFORE any pixel decode!
+        const validated = validateInputBytes(bytes)
+        if (!validated.ok) {
+          bytes.fill(0)
+          setError(validated.message)
           return
         }
+        const { mime } = validated
 
         let pageCount = 1
         if (mime === 'application/pdf') {
           if (looksEncryptedPdf(bytes)) {
+            bytes.fill(0)
             setError(
               'Encrypted or password-protected PDFs cannot be scrubbed. Unlock the PDF locally first, then try again.',
             )
@@ -118,6 +155,7 @@ export function App() {
             pdfHandle = await openPdf(bytes)
             pageCount = pdfHandle.pageCount
           } catch (err) {
+            bytes.fill(0)
             const msg = err instanceof Error ? err.message.toLowerCase() : ''
             if (msg.includes('password') || msg.includes('encrypt')) {
               setError(
@@ -132,17 +170,10 @@ export function App() {
           }
 
           if (pageCount > FREE_MAX_PDF_PAGES) {
+            bytes.fill(0)
             setError(
               `This PDF has ${pageCount} pages. The Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages.`,
             )
-            return
-          }
-        } else {
-          try {
-            const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' })
-            bmp.close()
-          } catch {
-            setError('Could not decode this image file. It may be corrupted or unsupported.')
             return
           }
         }
@@ -154,11 +185,18 @@ export function App() {
           rawInspection,
         })
 
+        // Auto-select Flatten Pages mode whenever PDF has hidden content risks (layers, crops, OCR, masks).
+        const hasRisks = (before.pdfContentRisks?.length ?? 0) > 0
+
         clearOutputUrl()
+        zeroActiveBuffers()
         setProcessedOutput(null)
         setPrivacyReport(null)
         setStaleOutput(false)
         setRedactions({})
+        setFlattenPdf(hasRisks)
+        setAnonymousFileName(true)
+        setCustomOutputStem('')
         setDoc((prev) => ({
           loadId: (prev?.loadId ?? 0) + 1,
           file,
@@ -171,7 +209,7 @@ export function App() {
         setBusyLoading(false)
       }
     },
-    [clearOutputUrl],
+    [clearOutputUrl, zeroActiveBuffers],
   )
 
   const handleFilesSelected = useCallback(
@@ -188,16 +226,55 @@ export function App() {
     [loadSingleFile],
   )
 
+  const markOutputStale = useCallback(() => {
+    if (processedOutput) {
+      clearOutputUrl()
+      setStaleOutput(true)
+    }
+  }, [clearOutputUrl, processedOutput])
+
   const handleRedactionsChange = useCallback(
     (next: Redactions) => {
       setRedactions(next)
-      if (processedOutput) {
-        clearOutputUrl()
-        setStaleOutput(true)
-      }
+      markOutputStale()
     },
-    [clearOutputUrl, processedOutput],
+    [markOutputStale],
   )
+
+  const handleFlattenPdfChange = useCallback(
+    (next: boolean) => {
+      setFlattenPdf(next)
+      markOutputStale()
+    },
+    [markOutputStale],
+  )
+
+  const activeOutputMime: OutputMime =
+    doc && !isImageMime(doc.mime) ? 'application/pdf' : 'image/jpeg'
+  const totalBoxes = countBoxes(redactions)
+  const requiresFlatten = (doc?.before.pdfContentRisks ?? []).some((r) => r.requiresFlatten)
+  const plannedMode: ProcessingMode =
+    totalBoxes > 0
+      ? 'pixel_redact'
+      : doc && !isImageMime(doc.mime) && (flattenPdf || requiresFlatten)
+        ? 'flatten_clean'
+        : 'scrub_only'
+
+  const effectiveDownloadFileName = useMemo(() => {
+    const mode = processedOutput && !staleOutput ? processedOutput.mode : plannedMode
+    return buildOutputFileName(doc?.file.name, activeOutputMime, mode, {
+      anonymousFileName,
+      outputStem: customOutputStem.trim() ? customOutputStem : undefined,
+    })
+  }, [
+    activeOutputMime,
+    anonymousFileName,
+    customOutputStem,
+    doc?.file.name,
+    plannedMode,
+    processedOutput,
+    staleOutput,
+  ])
 
   const handleScrubAndVerify = useCallback(async () => {
     if (!doc) return
@@ -206,7 +283,10 @@ export function App() {
     try {
       const result = await processFile(doc.file, {
         redactions,
+        flattenPdf: flattenPdf || requiresFlatten,
         fileName: doc.file.name,
+        anonymousFileName,
+        outputStem: customOutputStem.trim() ? customOutputStem : undefined,
       })
       if (!result.ok) {
         setError(result.message)
@@ -215,6 +295,7 @@ export function App() {
 
       const report = buildPrivacyReport(doc.before, result.after)
       const nextUrl = URL.createObjectURL(result.blob)
+      if (outBytesRef.current) outBytesRef.current.fill(0)
       setDownloadUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev)
         return nextUrl
@@ -227,7 +308,7 @@ export function App() {
     } finally {
       setProcessing(false)
     }
-  }, [doc, redactions])
+  }, [anonymousFileName, customOutputStem, doc, flattenPdf, redactions, requiresFlatten])
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -259,7 +340,7 @@ export function App() {
                 </Badge>
               </div>
               <p className="hidden text-xs text-muted sm:block">
-                Zero-upload PDF &amp; photo metadata scrubber and pixel-burned redactor
+                Local PDF &amp; photo metadata scrubber, page flattener, and pixel-burned redactor
               </p>
             </div>
           </div>
@@ -278,7 +359,7 @@ export function App() {
               <p className="mx-auto mt-2 max-w-2xl text-sm text-ink-soft">
                 Cloud PDF tools upload your documents to remote servers, and black rectangles drawn
                 in desktop preview apps often leave selectable text underneath. ZeroRedact inspects,
-                flattens, and byte-verifies your file entirely inside your browser.
+                flattens, and byte-verifies your file inside your browser tab.
               </p>
             </div>
 
@@ -316,23 +397,24 @@ export function App() {
               <div className="rounded-xl border border-line bg-surface p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <Lock className="h-4 w-4 text-success" aria-hidden="true" />
-                  <span>Network Locked Off</span>
+                  <span>HTTP CSP + Minimal Codebase</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
-                  Enforced via{' '}
-                  <code className="font-mono text-ink">connect-src &apos;none&apos;</code>. Zero
-                  XHR, fetch, WebSocket, or analytics calls can leave this page.
+                  HTTP <code className="font-mono text-ink">connect-src &apos;none&apos;</code>{' '}
+                  locks down <code className="font-mono text-ink">fetch</code>, XHR, and WebSockets
+                  in both the page and PDF worker, backed by a small, auditable local dependency
+                  tree with zero WebRTC or external links.
                 </p>
               </div>
 
               <div className="rounded-xl border border-line bg-surface p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <EyeOff className="h-4 w-4 text-accent-ink" aria-hidden="true" />
-                  <span>Pixel-Burned Redaction</span>
+                  <span>Pixel-Burned &amp; Flattened</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
-                  Redacted PDFs are rasterized to pixels and rebuilt as image-only documents with
-                  zero underlying font or text layers left to copy.
+                  Flatten or redact PDFs into image-only documents to eliminate hidden layers,
+                  cropped-out margins, OCR text, and text under pre-existing rectangles.
                 </p>
               </div>
 
@@ -342,8 +424,8 @@ export function App() {
                   <span>Byte-Allowlist Verified</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
-                  Every output JPEG and PDF — including embedded JPEG streams — is verified against
-                  a strict binary allowlist before download unlocks.
+                  Every output JPEG and PDF — including embedded JPEG streams — is re-parsed and
+                  checked against a strict binary allowlist before download unlocks.
                 </p>
               </div>
             </section>
@@ -359,7 +441,9 @@ export function App() {
                   {formatByteSize(doc.bytes.byteLength)} ·{' '}
                   {doc.mime === 'application/pdf'
                     ? `${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}`
-                    : 'Single photo'}
+                    : doc.before.imageDimensions
+                      ? `${doc.before.imageDimensions.width} × ${doc.before.imageDimensions.height} px`
+                      : 'Single photo'}
                 </span>
               </div>
 
@@ -397,8 +481,17 @@ export function App() {
                   bytes={doc.bytes}
                   mime={doc.mime}
                   pageCount={doc.pageCount}
+                  hasTextLayer={doc.before.hasTextLayer}
+                  pdfContentRisks={doc.before.pdfContentRisks}
+                  flattenPdf={flattenPdf}
+                  onFlattenPdfChange={handleFlattenPdfChange}
                   redactions={redactions}
                   onRedactionsChange={handleRedactionsChange}
+                  anonymousFileName={anonymousFileName}
+                  onAnonymousFileNameChange={setAnonymousFileName}
+                  customOutputStem={customOutputStem}
+                  onCustomOutputStemChange={setCustomOutputStem}
+                  effectiveDownloadFileName={effectiveDownloadFileName}
                   processing={processing}
                   processedOutput={processedOutput}
                   downloadUrl={downloadUrl}
@@ -413,6 +506,7 @@ export function App() {
                   before={doc.before}
                   report={privacyReport}
                   staleReport={staleOutput}
+                  effectiveFileName={effectiveDownloadFileName}
                 />
               </div>
             </div>

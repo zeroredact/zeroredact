@@ -1,4 +1,6 @@
-// Same-origin offline cache for ZeroRedact. Never contacts external origins.
+// Same-origin offline cache for ZeroRedact.
+// Must be served with its own `Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'`
+// header (see `public/_headers`) so precaching works while app & pdf.js worker scripts keep `connect-src 'none'`.
 const VERSION = self.__SW_VERSION__ || 'dev-v1'
 const CACHE_NAME = `zero-redact-${VERSION}`
 const PRECACHE_URLS = self.__PRECACHE_MANIFEST__ || [
@@ -8,18 +10,23 @@ const PRECACHE_URLS = self.__PRECACHE_MANIFEST__ || [
   '/manifest.webmanifest',
   '/fonts/inter-latin-wght.woff2',
 ]
+const PRECACHE_SET = new Set(PRECACHE_URLS)
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
-      try {
-        const cache = await caches.open(CACHE_NAME)
-        await Promise.allSettled(
-          PRECACHE_URLS.map((url) => cache.add(new Request(url, { cache: 'reload' }))),
-        )
-      } catch {
-        // Fail open if browser restricts SW cache population under strict headers.
-      }
+      const cache = await caches.open(CACHE_NAME)
+      // Fail closed (`Promise.all`): if any asset fails to cache (e.g. misconfigured host header),
+      // abort SW installation instead of claiming clients with an incomplete or empty cache.
+      await Promise.all(
+        PRECACHE_URLS.map(async (url) => {
+          const response = await fetch(new Request(url, { cache: 'reload' }))
+          if (!response.ok) {
+            throw new Error(`Precache failed for ${url} (${response.status})`)
+          }
+          await cache.put(url, response)
+        }),
+      )
       await self.skipWaiting()
     })(),
   )
@@ -46,16 +53,19 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
 
+  const isNavigation = request.mode === 'navigate'
+  if (!isNavigation && !PRECACHE_SET.has(url.pathname)) return
+
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME)
       const cached = await cache.match(request, {
-        ignoreSearch: request.mode === 'navigate',
+        ignoreSearch: isNavigation,
         ignoreVary: true,
       })
       if (cached) return cached
 
-      if (request.mode === 'navigate') {
+      if (isNavigation) {
         const indexFallback =
           (await cache.match('/index.html', { ignoreVary: true })) ||
           (await cache.match('/', { ignoreVary: true }))
@@ -64,12 +74,17 @@ self.addEventListener('fetch', (event) => {
 
       try {
         const response = await fetch(request)
-        if (response && response.ok && response.type === 'basic') {
-          await cache.put(request, response.clone())
+        if (
+          response &&
+          response.ok &&
+          response.type === 'basic' &&
+          PRECACHE_SET.has(url.pathname)
+        ) {
+          await cache.put(url.pathname, response.clone())
         }
         return response
       } catch (err) {
-        if (request.mode === 'navigate') {
+        if (isNavigation) {
           const fallback =
             (await cache.match('/index.html', { ignoreVary: true })) ||
             (await cache.match('/', { ignoreVary: true }))

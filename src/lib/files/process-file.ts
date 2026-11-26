@@ -1,8 +1,11 @@
 import {
   MAX_FILE_BYTES,
   MAX_FILE_MB,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
   isImageMime,
   type AfterVerificationSummary,
+  type ImageDimensions,
   type OutputMime,
   type ProcessFileErrorReason,
   type ProcessFileOptions,
@@ -11,8 +14,9 @@ import {
   type SupportedMime,
   type TextLayerStatus,
 } from '~/types/files'
+import { extractBeforeMetadata } from '~/lib/metadata'
 import { sha256Hex } from './hash'
-import { inspectImage, sniffMime } from './inspect-image'
+import { inspectImage, readImageDimensions, sniffMime } from './inspect-image'
 import { countPdfRevisions, hasPdfTextLayer, inspectPdf } from './inspect-pdf'
 import { countBoxes } from './redact'
 import { redactPdf } from './render-pdf'
@@ -20,9 +24,13 @@ import { PdfProcessError, scrubPdf } from './scrub-pdf'
 import { stripImage } from './strip-image'
 
 export type ValidateInputResult =
-  { ok: true; mime: SupportedMime } | { ok: false; reason: ProcessFileErrorReason; message: string }
+  | { ok: true; mime: SupportedMime; imageDimensions?: ImageDimensions }
+  | { ok: false; reason: ProcessFileErrorReason; message: string }
 
-/** Validates raw input size and magic-byte MIME (`PDF`, `JPEG`, `PNG`, `WebP`) before processing. */
+/**
+ * Validates raw input size, magic-byte MIME (`PDF`, `JPEG`, `PNG`, `WebP`), and container-header
+ * pixel dimensions BEFORE any bitmap decoding occurs (blocking compressed pixel bombs in <0.1 ms).
+ */
 export function validateInputBytes(bytes: Uint8Array): ValidateInputResult {
   if (bytes.byteLength === 0) {
     return {
@@ -46,33 +54,93 @@ export function validateInputBytes(bytes: Uint8Array): ValidateInputResult {
       message: 'Unsupported file format. Choose a PDF, JPEG, PNG, or WebP file.',
     }
   }
+
+  if (isImageMime(mime)) {
+    const dims = readImageDimensions(bytes, mime)
+    if (!dims) {
+      return {
+        ok: false,
+        reason: 'image_decode_failed',
+        message: 'Could not read image dimensions from header. The file may be corrupted.',
+      }
+    }
+    const totalPixels = dims.width * dims.height
+    if (
+      dims.width > MAX_IMAGE_DIMENSION ||
+      dims.height > MAX_IMAGE_DIMENSION ||
+      totalPixels > MAX_IMAGE_PIXELS
+    ) {
+      const mp = (totalPixels / 1_000_000).toFixed(1)
+      return {
+        ok: false,
+        reason: 'image_too_large',
+        message: `Image dimensions (${dims.width.toLocaleString()} × ${dims.height.toLocaleString()} px, ${mp} MP) exceed the ${MAX_IMAGE_PIXELS / 1_000_000} MP / ${MAX_IMAGE_DIMENSION.toLocaleString()} px memory limit.`,
+      }
+    }
+    return { ok: true, mime, imageDimensions: dims }
+  }
+
   return { ok: true, mime }
 }
 
-/** Derives `<stem>-clean.{jpg,pdf}` (`scrub_only`) or `<stem>-redacted.{jpg,pdf}` (`pixel_redact`). */
+/** Sanitizes a user-provided or filename-derived stem into safe ASCII characters without leading dots. */
+export function sanitizeFileStem(raw: string): string {
+  const leaf = raw.split(/[\\/]/).pop()?.trim() ?? ''
+  return leaf
+    .replace(/\.(?:pdf|jpe?g|png|webp|heic)$/i, '')
+    .replace(/[^\w.-]+/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 80)
+}
+
+/** Returns a generic PII-free filename (`redacted-document.pdf`, `flattened-document.pdf`, `clean-photo.jpg`, etc.). */
+export function buildGenericFileName(outputMime: OutputMime, mode: ProcessingMode): string {
+  const noun = outputMime === 'application/pdf' ? 'document' : 'photo'
+  const ext = outputMime === 'application/pdf' ? 'pdf' : 'jpg'
+  if (mode === 'pixel_redact') return `redacted-${noun}.${ext}`
+  if (mode === 'flatten_clean') return `flattened-${noun}.${ext}`
+  return `clean-${noun}.${ext}`
+}
+
+/**
+ * Derives the output download filename:
+ * 1. If `options.outputStem` is non-empty after sanitizing, uses `<outputStem>.<ext>`.
+ * 2. If `options.anonymousFileName` is `true`, uses a generic PII-free name (`redacted-document.pdf`).
+ * 3. Otherwise sanitizes `originalName` and appends `-clean`, `-flattened`, or `-redacted`.
+ */
 export function buildOutputFileName(
   originalName: string | undefined,
   outputMime: OutputMime,
   mode: ProcessingMode,
+  options: { anonymousFileName?: boolean; outputStem?: string } = {},
 ): string {
+  const ext = outputMime === 'application/pdf' ? 'pdf' : 'jpg'
+
+  if (options.outputStem !== undefined) {
+    const customStem = sanitizeFileStem(options.outputStem)
+    if (customStem) return `${customStem}.${ext}`
+  }
+
+  if (options.anonymousFileName) {
+    return buildGenericFileName(outputMime, mode)
+  }
+
   const leaf = (originalName ?? '').split(/[\\/]/).pop()?.trim() ?? ''
   const withoutExt = leaf.replace(/\.[^.]+$/, '')
-  const cleanedStem = withoutExt
-    .replace(/-(clean|redacted)$/i, '')
-    .replace(/[^\w.-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+  const cleanedStem = sanitizeFileStem(withoutExt.replace(/-(clean|redacted|flattened)$/i, ''))
   const fallback = outputMime === 'application/pdf' ? 'document' : 'photo'
   const stem = cleanedStem || fallback
-  const suffix = mode === 'pixel_redact' ? 'redacted' : 'clean'
-  const ext = outputMime === 'application/pdf' ? 'pdf' : 'jpg'
+  const suffix =
+    mode === 'pixel_redact' ? 'redacted' : mode === 'flatten_clean' ? 'flattened' : 'clean'
   return `${stem}-${suffix}.${ext}`
 }
 
 /**
- * Complete local zero-upload pipeline:
- * 1. Enforces Free-tier guardrails (`empty_file`, `file_too_large`, `unsupported_mime`, `pdf_encrypted`, `pdf_too_many_pages`).
- * 2. Scrubs metadata (`scrub_only`) or burns solid `#000` boxes into pixels (`pixel_redact`).
- * 3. Re-verifies output bytes with `sniffMime` + `inspectImage`/`inspectPdf` (fail-closed) and hashes with SHA-256.
+ * Complete local pipeline:
+ * 1. Enforces Free-tier guardrails (`empty_file`, `file_too_large`, `image_too_large`, `unsupported_mime`, `pdf_encrypted`, `pdf_too_many_pages`, `pdf_hidden_layers`).
+ * 2. Scrubs metadata (`scrub_only`), flattens pages without boxes (`flatten_clean`), or burns `#000` boxes into pixels (`pixel_redact`).
+ * 3. Verifies output bytes via BOTH `inspectImage`/`inspectPdf` AND a full `extractBeforeMetadata` re-parse (`fields.length === 0`) before unlocking download.
  */
 export async function processFile(
   file: Blob,
@@ -133,7 +201,23 @@ export async function processFile(
       }
     }
 
-    const fileName = buildOutputFileName(sourceName, 'image/jpeg', mode)
+    const fileName = buildOutputFileName(sourceName, 'image/jpeg', mode, {
+      anonymousFileName: options.anonymousFileName,
+      outputStem: options.outputStem,
+    })
+    const recheck = await extractBeforeMetadata(stripped.bytes, {
+      mime: 'image/jpeg',
+      fileName,
+      rawInspection: inspection,
+    })
+    if (!recheck.rawInspection.ok || recheck.fields.length > 0) {
+      return {
+        ok: false,
+        reason: 'verification_failed',
+        message: `Output verification failed: ${recheck.fields.length} metadata item(s) remained after encoding. Download blocked.`,
+      }
+    }
+
     const sha256 = await sha256Hex(stripped.bytes)
     const after: AfterVerificationSummary = {
       mime: 'image/jpeg',
@@ -144,7 +228,7 @@ export async function processFile(
       mode,
       redactionBoxCount,
       inspection,
-      remainingMetadataCount: 0,
+      remainingMetadataCount: recheck.fields.length,
       textLayerStatus: 'not_applicable',
     }
 
@@ -164,8 +248,12 @@ export async function processFile(
 
   // PDF pipeline
   const redactionBoxCount = countBoxes(redactions)
-  const mode: ProcessingMode = redactionBoxCount > 0 ? 'pixel_redact' : 'scrub_only'
-  const fileName = buildOutputFileName(sourceName, 'application/pdf', mode)
+  const mode: ProcessingMode =
+    redactionBoxCount > 0 ? 'pixel_redact' : options.flattenPdf ? 'flatten_clean' : 'scrub_only'
+  const fileName = buildOutputFileName(sourceName, 'application/pdf', mode, {
+    anonymousFileName: options.anonymousFileName,
+    outputStem: options.outputStem,
+  })
 
   try {
     if (mode === 'scrub_only') {
@@ -194,6 +282,19 @@ export async function processFile(
         }
       }
 
+      const recheck = await extractBeforeMetadata(scrubbed.bytes, {
+        mime: 'application/pdf',
+        fileName,
+        rawInspection: inspection,
+      })
+      if (!recheck.rawInspection.ok || recheck.fields.length > 0) {
+        return {
+          ok: false,
+          reason: 'verification_failed',
+          message: `Output verification failed: ${recheck.fields.length} metadata item(s) remained after PDF scrub. Download blocked.`,
+        }
+      }
+
       const outHasText = hasPdfTextLayer(scrubbed.bytes)
       const textLayerStatus: TextLayerStatus =
         outHasText || scrubbed.hadTextLayer ? 'preserved_unredacted' : 'none_in_source'
@@ -208,7 +309,7 @@ export async function processFile(
         mode: 'scrub_only',
         redactionBoxCount: 0,
         inspection,
-        remainingMetadataCount: 0,
+        remainingMetadataCount: recheck.fields.length,
         revisionCount,
         textLayerStatus,
       }
@@ -227,16 +328,16 @@ export async function processFile(
       }
     }
 
-    // pixel_redact mode
-    const redacted = await redactPdf(inputBytes, redactions)
-    if (sniffMime(redacted.bytes) !== 'application/pdf') {
+    // `flatten_clean` (0 boxes) or `pixel_redact` (>= 1 box)
+    const flattened = await redactPdf(inputBytes, mode === 'pixel_redact' ? redactions : {})
+    if (sniffMime(flattened.bytes) !== 'application/pdf') {
       return {
         ok: false,
         reason: 'verification_failed',
         message: 'Output verification failed: output is not a valid PDF. Download blocked.',
       }
     }
-    const inspection = inspectPdf(redacted.bytes)
+    const inspection = inspectPdf(flattened.bytes)
     if (!inspection.ok) {
       return {
         ok: false,
@@ -244,7 +345,7 @@ export async function processFile(
         message: `Output verification failed (${inspection.detail}). Download blocked.`,
       }
     }
-    const revisionCount = countPdfRevisions(redacted.bytes)
+    const revisionCount = countPdfRevisions(flattened.bytes)
     if (revisionCount !== 1) {
       return {
         ok: false,
@@ -252,39 +353,57 @@ export async function processFile(
         message: `Output verification failed: expected 1 revision, found ${revisionCount}. Download blocked.`,
       }
     }
-    if (hasPdfTextLayer(redacted.bytes)) {
+    if (hasPdfTextLayer(flattened.bytes)) {
       return {
         ok: false,
         reason: 'verification_failed',
-        message: 'Output verification failed: text layer survived redaction. Download blocked.',
+        message: 'Output verification failed: text layer survived flattening. Download blocked.',
       }
     }
 
-    const sha256 = await sha256Hex(redacted.bytes)
-    const blob = new Blob([redacted.bytes], { type: 'application/pdf' })
+    const recheck = await extractBeforeMetadata(flattened.bytes, {
+      mime: 'application/pdf',
+      fileName,
+      rawInspection: inspection,
+    })
+    if (
+      !recheck.rawInspection.ok ||
+      recheck.fields.length > 0 ||
+      recheck.hasTextLayer ||
+      (recheck.pdfContentRisks ?? []).length > 0
+    ) {
+      return {
+        ok: false,
+        reason: 'verification_failed',
+        message: 'Output verification failed on re-parse of flattened PDF. Download blocked.',
+      }
+    }
+
+    const sha256 = await sha256Hex(flattened.bytes)
+    const blob = new Blob([flattened.bytes], { type: 'application/pdf' })
     const after: AfterVerificationSummary = {
       mime: 'application/pdf',
       fileName,
-      byteLength: redacted.bytes.byteLength,
+      byteLength: flattened.bytes.byteLength,
       sha256,
-      pageCount: redacted.pageCount,
-      mode: 'pixel_redact',
+      pageCount: flattened.pageCount,
+      mode,
       redactionBoxCount,
       inspection,
-      remainingMetadataCount: 0,
+      remainingMetadataCount: recheck.fields.length,
       revisionCount,
       textLayerStatus: 'removed_flattened',
     }
 
     return {
       ok: true,
-      bytes: redacted.bytes,
+      bytes: flattened.bytes,
       blob,
       mime: 'application/pdf',
       fileName,
       sha256,
-      mode: 'pixel_redact',
-      pageCount: redacted.pageCount,
+      mode,
+      pageCount: flattened.pageCount,
       redactionBoxCount,
       after,
     }

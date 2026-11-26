@@ -15,6 +15,7 @@ export interface ParseImageMetadataOptions {
 export interface ImageMetadataParseResult {
   fields: MetadataField[]
   rawInspection: InspectResult
+  animatedImage?: boolean
 }
 
 const CLEAN_RESULT: InspectResult = { ok: true }
@@ -950,9 +951,6 @@ const PNG_ALLOWED = new Set([
   'hIST',
   'pHYs',
   'sPLT',
-  'acTL',
-  'fcTL',
-  'fdAT',
 ])
 
 function classifyPngTextKeyword(keyword: string): {
@@ -1163,6 +1161,17 @@ async function parsePngMetadata(
           idPrefix: `${prefix}png.${idx}.`,
         }),
       )
+    } else if (type === 'acTL' || type === 'fcTL' || type === 'fdAT') {
+      if (!fields.some((f) => f.id === `${prefix}png.animation`)) {
+        fields.push({
+          id: `${prefix}png.animation`,
+          category: 'embedded',
+          label: 'Animated PNG Frames (APNG)',
+          value: 'Multi-frame animation present (export flattens to Frame 1)',
+          source: options.sourceOverride ?? 'PNG acTL',
+          sensitive: true,
+        })
+      }
     } else {
       fields.push({
         id: `${prefix}png.chunk.${idx}`,
@@ -1179,7 +1188,7 @@ async function parsePngMetadata(
 
 // --- WebP Container Scanner -------------------------------------------------------------------------------
 
-const WEBP_ALLOWED = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ANIM', 'ANMF', 'ICCP'])
+const WEBP_ALLOWED = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ICCP'])
 
 function parseWebpMetadata(
   b: Uint8Array,
@@ -1239,6 +1248,18 @@ function parseWebpMetadata(
           idPrefix: `${prefix}webp.${idx}.`,
         }),
       )
+    } else if (fourCC === 'ANIM' || fourCC === 'ANMF') {
+      if (fourCC === 'ANMF') sawImageChunk = true
+      if (!fields.some((f) => f.id === `${prefix}webp.animation`)) {
+        fields.push({
+          id: `${prefix}webp.animation`,
+          category: 'embedded',
+          label: 'Animated WebP Frames',
+          value: 'Multi-frame animation present (export flattens to Frame 1)',
+          source: options.sourceOverride ?? 'WebP ANIM',
+          sensitive: true,
+        })
+      }
     } else {
       fields.push({
         id: `${prefix}webp.chunk.${idx}`,

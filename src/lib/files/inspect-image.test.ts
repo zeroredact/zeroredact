@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { inspectImage, sniffMime } from './inspect-image'
+import { inspectImage, readImageDimensions, sniffMime } from './inspect-image'
 import { buildJpeg, buildPdf, buildPng, buildWebp, exifWithGps } from './test-fixtures'
 
 const reason = (r: ReturnType<typeof inspectImage>) => (r.ok ? 'ok' : `${r.reason}:${r.detail}`)
 
-describe('sniffMime', () => {
+describe('sniffMime & readImageDimensions', () => {
   it('identifies each allowed type by magic bytes', () => {
     expect(sniffMime(buildJpeg())).toBe('image/jpeg')
     expect(sniffMime(buildPng())).toBe('image/png')
@@ -19,6 +19,28 @@ describe('sniffMime', () => {
     expect(sniffMime(heic)).toBeNull()
     expect(sniffMime(new Uint8Array([1, 2]))).toBeNull()
     expect(sniffMime(new Uint8Array())).toBeNull()
+  })
+
+  it('reads dimensions directly from JPEG, PNG, and WebP headers without pixel decoding', () => {
+    expect(readImageDimensions(buildJpeg(), 'image/jpeg')).toEqual({ width: 1, height: 1 })
+    expect(readImageDimensions(buildPng(), 'image/png')).toEqual({ width: 1, height: 1 })
+    expect(readImageDimensions(buildWebp(), 'image/webp')).toEqual({ width: 1, height: 1 })
+
+    // 14,000 x 14,000 (~784 MB RGBA) PNG header
+    const basePng = buildPng()
+    const oversizedPng = new Uint8Array(basePng)
+    const view = new DataView(oversizedPng.buffer)
+    view.setUint32(16, 14_000, false)
+    view.setUint32(20, 14_000, false)
+    expect(readImageDimensions(oversizedPng, 'image/png')).toEqual({
+      width: 14_000,
+      height: 14_000,
+    })
+
+    // VP8X extended WebP header (3840 x 2160)
+    const vp8xPayload = [0, 0, 0, 0, 0xff, 0x0e, 0x00, 0x6f, 0x08, 0x00]
+    const vp8xWebp = buildWebp([['VP8X', vp8xPayload]])
+    expect(readImageDimensions(vp8xWebp, 'image/webp')).toEqual({ width: 3840, height: 2160 })
   })
 })
 
@@ -82,11 +104,14 @@ describe('inspectImage: PNG', () => {
     ).toEqual({ ok: true })
   })
 
-  it.each(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME', 'prVt'])('rejects %s chunk', (type) => {
-    expect(reason(inspectImage(buildPng([[type, [1, 2, 3, 4]]]), 'image/png'))).toBe(
-      `metadata:${type}`,
-    )
-  })
+  it.each(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME', 'acTL', 'fcTL', 'fdAT', 'prVt'])(
+    'rejects %s chunk',
+    (type) => {
+      expect(reason(inspectImage(buildPng([[type, [1, 2, 3, 4]]]), 'image/png'))).toBe(
+        `metadata:${type}`,
+      )
+    },
+  )
 
   it('rejects trailing data and truncation', () => {
     expect(inspectImage(buildPng([], [1, 2]), 'image/png')).toMatchObject({
@@ -107,12 +132,18 @@ describe('inspectImage: WebP', () => {
     expect(inspectImage(buildWebp([['ICCP', [1, 2, 3, 4]]]), 'image/webp')).toEqual({ ok: true })
   })
 
-  it('rejects EXIF and XMP chunks', () => {
+  it('rejects EXIF, XMP, and multi-frame ANIM/ANMF chunks', () => {
     expect(reason(inspectImage(buildWebp([['EXIF', exifWithGps()]]), 'image/webp'))).toBe(
       'metadata:exif',
     )
     expect(reason(inspectImage(buildWebp([['XMP ', [60, 120, 62]]]), 'image/webp'))).toBe(
       'metadata:xmp',
+    )
+    expect(reason(inspectImage(buildWebp([['ANIM', [0, 0, 0, 0, 0, 0]]]), 'image/webp'))).toBe(
+      'metadata:anim',
+    )
+    expect(reason(inspectImage(buildWebp([['ANMF', [0, 0, 0, 0]]]), 'image/webp'))).toBe(
+      'metadata:anmf',
     )
   })
 

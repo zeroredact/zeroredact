@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName, PDFString, StandardFonts } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFStream, PDFString, StandardFonts } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import type { AfterVerificationSummary } from '~/types/files'
 import { buildPrivacyReport, extractBeforeMetadata, formatPdfDate, parsePdfMetadata } from './index'
@@ -326,5 +326,52 @@ describe('parse-pdf-meta & privacy diff report', () => {
       reason: 'metadata',
       detail: 'custom-check',
     })
+  })
+
+  it('detects PDF hidden-content hazards (/OCProperties layers, non-destructive CropBox, 3 Tr OCR text, and /SMask images)', async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false })
+    const font = await doc.embedFont(StandardFonts.Helvetica)
+    const page = doc.addPage([400, 300])
+    // Non-destructive crop smaller than MediaBox
+    page.setCropBox(20, 20, 250, 200)
+    page.drawText('Visible title', { x: 40, y: 120, size: 12, font })
+
+    // Append a content stream using `3 Tr` (invisible OCR text rendering mode)
+    const ocrStream = doc.context.register(
+      doc.context.flateStream('BT /F1 10 Tf 3 Tr 40 80 Td (Hidden OCR SSN 123-45-6789) Tj ET'),
+    )
+    const existingContents = page.node.get(PDFName.of('Contents'))!
+    page.node.set(PDFName.of('Contents'), doc.context.obj([existingContents, ocrStream]))
+
+    // Add /OCProperties with a switched-off layer
+    const ocgRef = doc.context.register(doc.context.obj({ Type: 'OCG', Name: 'DraftSecretLayer' }))
+    doc.catalog.set(
+      PDFName.of('OCProperties'),
+      doc.context.obj({ OCGs: [ocgRef], D: { OFF: [ocgRef] } }),
+    )
+
+    // Add an Image XObject with /Alternates
+    const jpg = await doc.embedJpg(buildEmbeddedJpeg(false))
+    page.drawImage(jpg, { x: 30, y: 30, width: 30, height: 30 })
+    await jpg.embed()
+    const jpgObj = doc.context.lookup(jpg.ref)
+    if (jpgObj instanceof PDFStream) {
+      jpgObj.dict.set(PDFName.of('Alternates'), doc.context.obj([]))
+    }
+
+    const bytes = new Uint8Array(await doc.save())
+    const summary = await extractBeforeMetadata(bytes, {
+      mime: 'application/pdf',
+      fileName: 'hazards.pdf',
+    })
+
+    const codes = (summary.pdfContentRisks ?? []).map((r) => r.code)
+    expect(codes).toContain('optional_content_layers')
+    expect(codes).toContain('cropped_pages')
+    expect(codes).toContain('invisible_text_layer')
+    expect(codes).toContain('masked_or_alternate_images')
+    expect(
+      summary.pdfContentRisks?.find((r) => r.code === 'optional_content_layers')?.requiresFlatten,
+    ).toBe(true)
   })
 })

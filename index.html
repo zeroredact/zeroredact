@@ -2,16 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!--
+      Fallback document-only CSP for local/static viewers that ignore HTTP headers.
+      NOTE: A <meta> CSP does NOT restrict dedicated Web Workers (such as pdf.worker.min.mjs).
+      Production deployments MUST serve HTTP Content-Security-Policy headers via `public/_headers`
+      (or equivalent server config) so worker scripts receive `connect-src 'none'` and `/sw.js`
+      receives `connect-src 'self'`.
+    -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
     />
+    <meta http-equiv="x-dns-prefetch-control" content="off" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="no-referrer" />
     <meta name="theme-color" content="#1c1917" />
     <meta
       name="description"
-      content="100% in-browser PDF and photo metadata scrubber and pixel-burned redactor. Zero uploads, strict connect-src 'none', works offline."
+      content="In-browser PDF and photo metadata scrubber, page flattener, and pixel-burned redactor. Zero server uploads, works offline."
     />
     <link
       rel="preload"
@@ -22,7 +30,7 @@
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <title>ZeroRedact — Zero-Upload PDF &amp; Photo Redactor</title>
+    <title>ZeroRedact — Local PDF &amp; Photo Redactor</title>
   </head>
   <body class="min-h-screen bg-canvas font-sans text-ink antialiased">
     <div id="root"></div>

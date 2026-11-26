@@ -6,6 +6,7 @@ import {
   type PrivacyDiffReport,
   type SupportedMime,
 } from '~/types/files'
+import { readImageDimensions } from '~/lib/files/inspect-image'
 import {
   formatExifTimestamp,
   parseExifBlock,
@@ -23,8 +24,8 @@ export interface ExtractBeforeMetadataOptions {
 }
 
 /**
- * Inspects an unmodified input file and builds the human-readable `"Before"` metadata
- * snapshot shown in the Before/After Privacy Inspector.
+ * Inspects an input file and builds the human-readable `"Before"` metadata snapshot
+ * (also re-used on output bytes to verify 0 metadata fields survive).
  */
 export async function extractBeforeMetadata(
   bytes: Uint8Array,
@@ -34,6 +35,10 @@ export async function extractBeforeMetadata(
 
   if (isImageMime(mime)) {
     const parsed = await parseImageMetadata(bytes, mime)
+    const dims = readImageDimensions(bytes, mime)
+    const animated = parsed.fields.some(
+      (f) => f.id.endsWith('png.animation') || f.id.endsWith('webp.animation'),
+    )
     return {
       mime,
       fileName,
@@ -41,6 +46,8 @@ export async function extractBeforeMetadata(
       pageCount: 1,
       fields: parsed.fields,
       rawInspection: options.rawInspection ?? parsed.rawInspection,
+      ...(dims ? { imageDimensions: dims } : {}),
+      ...(animated ? { animatedImage: true } : {}),
     }
   }
 
@@ -55,6 +62,7 @@ export async function extractBeforeMetadata(
     revisionCount: parsed.revisionCount,
     dirtyEmbeddedJpegCount: parsed.dirtyEmbeddedJpegCount,
     hasTextLayer: parsed.hasTextLayer,
+    pdfContentRisks: parsed.pdfContentRisks,
   }
 }
 
@@ -69,7 +77,8 @@ export function buildPrivacyReport(
   return {
     before,
     after,
-    removedFields: after.inspection.ok ? [...before.fields] : [],
+    removedFields:
+      after.inspection.ok && after.remainingMetadataCount === 0 ? [...before.fields] : [],
     byteDelta: after.byteLength - before.byteLength,
   }
 }

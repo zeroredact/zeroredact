@@ -24,9 +24,17 @@ export type OutputMime = 'image/jpeg' | 'application/pdf'
 /** Free-tier maximum page count for PDFs (Notion §6: Free Forever = up to 5 pages). */
 export const FREE_MAX_PDF_PAGES = 5
 
-/** Maximum input file size in bytes (25 MiB) to protect mobile/Safari browser memory. */
+/** Maximum compressed input file size in bytes (25 MiB). */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024
 export const MAX_FILE_MB = MAX_FILE_BYTES / (1024 * 1024)
+
+/**
+ * Maximum source image pixel dimensions read from container headers BEFORE decoding.
+ * Protects mobile Safari & desktop browsers from small compressed PNG/JPEG pixel bombs
+ * (e.g. 0.7 MB PNG expanding to ~800 MB RGBA) while supporting 48 MP smartphone photos.
+ */
+export const MAX_IMAGE_DIMENSION = 12_000
+export const MAX_IMAGE_PIXELS = 50_000_000
 
 /** Longest output pixel dimension when re-encoding photos through `<canvas>` (~9 MP). */
 export const MAX_IMAGE_SIDE = 3072
@@ -36,6 +44,11 @@ export const MIN_BOX = 0.01
 
 export const isImageMime = (mime: SupportedMime): mime is SupportedImageMime =>
   mime !== 'application/pdf'
+
+export type ImageDimensions = {
+  width: number
+  height: number
+}
 
 /** Normalized `[0..1]` rectangle relative to page/image dimensions (top-left origin). */
 export type Box = {
@@ -86,6 +99,24 @@ export interface MetadataField {
   sensitive?: boolean
 }
 
+/**
+ * Structural PDF content hazards where metadata-only scrubbing (`copyPages`) would either expose
+ * switched-off optional content layers or preserve hidden/cropped content unless pages are flattened.
+ */
+export type PdfContentRiskCode =
+  | 'optional_content_layers'
+  | 'cropped_pages'
+  | 'invisible_text_layer'
+  | 'masked_or_alternate_images'
+
+export interface PdfContentRisk {
+  code: PdfContentRiskCode
+  title: string
+  detail: string
+  /** When `true`, `scrub_only` is unsafe (e.g. `/OCProperties` switched-off layers become visible) and flattening is required. */
+  requiresFlatten?: boolean
+}
+
 /** Complete "Before" inspection snapshot of the user's original unmodified file. */
 export interface BeforeMetadataSummary {
   mime: SupportedMime
@@ -97,16 +128,27 @@ export interface BeforeMetadataSummary {
   fields: MetadataField[]
   /** Allowlist byte-verifier result on the raw input (`ok: false` when metadata is present). */
   rawInspection: InspectResult
+  /** Image-only: pixel dimensions read directly from container headers. */
+  imageDimensions?: ImageDimensions
+  /** Image-only: whether input PNG/WebP contains multiple animation frames (`acTL`/`ANIM`). */
+  animatedImage?: boolean
   /** PDF-only: number of `startxref` revisions found (`> 1` indicates incremental-save history). */
   revisionCount?: number
   /** PDF-only: count of embedded `/DCTDecode` JPEG streams containing EXIF/XMP/IPTC/comment segments. */
   dirtyEmbeddedJpegCount?: number
   /** PDF-only: whether font/text resources (`/Font` or `/BaseFont`) exist in the input PDF. */
   hasTextLayer?: boolean
+  /** PDF-only: structural content hazards (layers, crops, OCR invisible text, image masks) recommending pixel flattening. */
+  pdfContentRisks?: PdfContentRisk[]
 }
 
-/** Pipeline mode executed to produce the cleaned file. */
-export type ProcessingMode = 'scrub_only' | 'pixel_redact'
+/**
+ * Pipeline mode executed to produce the cleaned file:
+ * - `'scrub_only'`: 0 boxes, metadata stripped, PDF vector text preserved.
+ * - `'flatten_clean'`: 0 boxes, all PDF pages rasterized to flat image-only PDF (destroys layers, crops, OCR text, & text under prior shapes).
+ * - `'pixel_redact'`: >= 1 solid `#000` box burned into rasterized pixels (image-only output).
+ */
+export type ProcessingMode = 'scrub_only' | 'flatten_clean' | 'pixel_redact'
 
 /** Disposition of selectable/extractable PDF text layers in the output file. */
 export type TextLayerStatus =
@@ -121,17 +163,16 @@ export interface AfterVerificationSummary {
   sha256: string
   /** Total page count in the output (`1` for JPEG; `1..FREE_MAX_PDF_PAGES` for PDF). */
   pageCount: number
-  /** `'scrub_only'` when 0 boxes were drawn; `'pixel_redact'` when >= 1 box was burned into pixels. */
   mode: ProcessingMode
   /** Total count of redaction boxes burned across all 0-indexed pages. */
   redactionBoxCount: number
   /** Byte-level allowlist verification result on the output bytes (`{ ok: true }` required). */
   inspection: InspectResult
-  /** Confirmed count of remaining forbidden metadata segments/keys (`0` when `inspection.ok` is `true`). */
+  /** Confirmed count of remaining metadata fields on re-parsed output (`0` required). */
   remainingMetadataCount: number
   /** PDF-only: confirmed `startxref` revision count in the rebuilt PDF (`1`). */
   revisionCount?: number
-  /** Disposition of PDF text/font layers (`'removed_flattened'` whenever `mode === 'pixel_redact'` on a PDF). */
+  /** Disposition of PDF text/font layers (`'removed_flattened'` whenever flattened or redacted). */
   textLayerStatus: TextLayerStatus
 }
 
@@ -139,7 +180,7 @@ export interface AfterVerificationSummary {
 export interface PrivacyDiffReport {
   before: BeforeMetadataSummary
   after: AfterVerificationSummary
-  /** Exact metadata fields from `before.fields` eliminated in the output. */
+  /** Exact metadata fields from `before.fields` confirmed absent in the re-parsed output. */
   removedFields: MetadataField[]
   /** Signed byte size difference (`after.byteLength - before.byteLength`). */
   byteDelta: number
@@ -149,20 +190,34 @@ export interface PrivacyDiffReport {
 export interface ProcessFileOptions {
   /**
    * Optional normalized `[0..1]` redaction boxes keyed by **0-based** page index (`0` for photos;
-   * `0 .. pageCount - 1` for PDFs). Omit or pass `{}` for metadata-only scrubbing.
+   * `0 .. pageCount - 1` for PDFs). Omit or pass `{}` when not drawing boxes.
    */
   redactions?: Redactions
-  /** Optional filename override used to derive `<stem>-clean.*` or `<stem>-redacted.*`. */
+  /**
+   * When `true` on a PDF with 0 boxes, rasterizes every page into an image-only PDF (`flatten_clean`),
+   * removing hidden layers, cropped-out content, invisible OCR text, and text under pre-existing shapes.
+   */
+  flattenPdf?: boolean
+  /** Optional input filename used only when `anonymousFileName` is `false` and `outputStem` is omitted. */
   fileName?: string
+  /**
+   * When `true`, discards the input filename completely so PII in filenames (e.g. `Jane_Doe_SSN.pdf`)
+   * never leaks into the downloaded filename (`redacted-document.pdf`, `clean-photo.jpg`, etc.).
+   */
+  anonymousFileName?: boolean
+  /** Optional custom filename stem (without extension) chosen by the user. */
+  outputStem?: string
 }
 
 /** Machine-readable failure codes enforced by Free-tier input guardrails and fail-closed verifiers. */
 export type ProcessFileErrorReason =
   | 'empty_file'
   | 'file_too_large'
+  | 'image_too_large'
   | 'unsupported_mime'
   | 'pdf_encrypted'
   | 'pdf_too_many_pages'
+  | 'pdf_hidden_layers'
   | 'pdf_unreadable'
   | 'image_decode_failed'
   | 'verification_failed'
@@ -172,7 +227,7 @@ export interface ProcessFileOutput {
   bytes: Uint8Array<ArrayBuffer>
   blob: Blob
   mime: OutputMime
-  /** Clean download filename (`<stem>-clean.jpg`, `<stem>-clean.pdf`, or `<stem>-redacted.pdf`). */
+  /** Clean download filename. */
   fileName: string
   /** Lowercase 64-char hex SHA-256 digest of `bytes`. */
   sha256: string
