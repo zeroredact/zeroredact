@@ -108,6 +108,8 @@ export type PdfContentRiskCode =
   | 'cropped_pages'
   | 'invisible_text_layer'
   | 'masked_or_alternate_images'
+  | 'visible_annotations'
+  | 'encrypted'
 
 export interface PdfContentRisk {
   code: PdfContentRiskCode
@@ -220,6 +222,7 @@ export type ProcessFileErrorReason =
   | 'pdf_encrypted'
   | 'pdf_too_many_pages'
   | 'pdf_hidden_layers'
+  | 'pdf_visible_annotations'
   | 'pdf_unreadable'
   | 'image_decode_failed'
   | 'verification_failed'

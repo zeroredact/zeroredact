@@ -240,7 +240,8 @@ export function MetadataReportPanel({
         </CardHeader>
 
         <CardContent className="flex flex-col gap-3">
-          {isPdf && (
+          {/* None of these counts can be known while a file is encrypted. */}
+          {isPdf && !pdfRisks.some((r) => r.code === 'encrypted') && (
             <div className="flex flex-wrap gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-xs text-ink-soft">
               <span>
                 {m.report.revisionsLabel}{' '}

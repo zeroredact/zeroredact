@@ -1,4 +1,5 @@
 import type { PDFDict as PdfDictType } from 'pdf-lib'
+import { hasVisibleAnnotations, isEncryptedPdfBytes } from '../files/scrub-pdf'
 import type { InspectResult, MetadataField, PdfContentRisk } from '~/types/files'
 import {
   FORBIDDEN_NAMES,
@@ -140,6 +141,34 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
     })
   }
 
+  // Encrypted strings and object streams are unreadable without decrypting, so report that
+  // honestly instead of listing garbage. Only flattening (via pdf.js) can process such a file.
+  if (isEncryptedPdfBytes(bytes)) {
+    pushRisk({
+      code: 'encrypted',
+      title: 'Encrypted PDF (permissions restrictions)',
+      detail:
+        'Hidden metadata cannot be listed while the file is encrypted. Flatten Pages mode rebuilds it from page images only.',
+      requiresFlatten: true,
+    })
+    pushField({
+      id: 'pdf.encrypted',
+      category: 'other',
+      label: 'Encryption (/Encrypt)',
+      value: 'Present: other hidden metadata cannot be read, and is discarded by flattening',
+      source: 'PDF Trailer',
+    })
+    return {
+      pageCount,
+      fields,
+      rawInspection: rawInspection.ok ? dirty('Encryption') : rawInspection,
+      revisionCount,
+      dirtyEmbeddedJpegCount,
+      hasTextLayer,
+      pdfContentRisks,
+    }
+  }
+
   const pdfLib = await import('pdf-lib')
   const {
     PDFDocument,
@@ -172,6 +201,16 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
   }
 
   if (doc) {
+    if (hasVisibleAnnotations(doc, pdfLib)) {
+      pushRisk({
+        code: 'visible_annotations',
+        title: 'Form fields, signatures or markup on the page',
+        detail:
+          'Scrubbing alone would erase this visible content. Flatten Pages mode keeps it as part of the page image.',
+        requiresFlatten: true,
+      })
+    }
+
     // 1. Check page crop/trim/bleed/art boxes against MediaBox for non-destructive cropping
     const pages = doc.getPages()
     const croppedPageNumbers: number[] = []

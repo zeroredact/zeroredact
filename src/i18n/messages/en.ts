@@ -74,6 +74,10 @@ export const en = {
     scrubOnlyCardTitle: 'Metadata Scrub Only (Keep Vector Text)',
     scrubOnlyCardUnavailable:
       'Unavailable: PDF has optional content layers (/OCProperties) that require flattening.',
+    scrubOnlyUnavailableEncrypted:
+      'Unavailable: this PDF is encrypted. Flattening makes an unencrypted image copy.',
+    scrubOnlyUnavailableAnnotations:
+      'Unavailable: it would erase form entries, signatures or markup. Flatten keeps them visible.',
     scrubOnlyCardDesc:
       'Strips metadata & embedded JPEG EXIF while keeping crisp text. Keeps text under prior shapes & crops.',
     modePixelRedactTitle: (boxes: number) =>
@@ -223,9 +227,11 @@ export const en = {
     unsupported_mime:
       'Unsupported file format. ZeroRedact accepts PDF, JPEG, PNG, and WebP files (verified by magic bytes).',
     pdf_encrypted:
-      'Encrypted or password-protected PDFs cannot be scrubbed. Unlock the PDF locally first, then try again.',
+      'This PDF needs a password to open. Save an unlocked copy first, then try again.',
     pdf_too_many_pages: (pageCount: number, maxPages: number) =>
       `This PDF has ${pageCount} pages. The Free version supports PDFs up to ${maxPages} pages.`,
+    pdf_visible_annotations:
+      'This PDF has form fields, signatures or markup that scrubbing would erase. Use Flatten Pages mode instead.',
     pdf_hidden_layers:
       'This PDF contains optional content layers (/OCProperties). Stripping metadata alone would make switched-off layers visible — use Flatten Pages mode instead.',
     pdf_unreadable: 'This PDF could not be read. It may be corrupted or truncated.',
@@ -257,6 +263,16 @@ export const en = {
       title: 'Masked or alternate embedded images detected',
       detail:
         'Images using /SMask, /Mask, or /Alternates may retain cropped or unmasked source pixels unless pages are flattened.',
+    }),
+    visible_annotations: () => ({
+      title: 'Form fields, signatures or markup on the page',
+      detail:
+        'Scrubbing alone would erase this visible content. Flatten Pages mode keeps it as part of the page image.',
+    }),
+    encrypted: () => ({
+      title: 'Encrypted PDF (permissions restrictions)',
+      detail:
+        'Hidden metadata cannot be listed while the file is encrypted. Flatten Pages mode rebuilds it from page images only.',
     }),
   } satisfies Record<PdfContentRiskCode, (...args: never[]) => { title: string; detail: string }>,
   categories: {
@@ -322,6 +338,7 @@ export const en = {
     'pdf.info.CreationDate': 'Creation Date',
     'pdf.info.ModDate': 'Modification Date',
     'pdf.ocproperties': 'Optional Content Layers (/OCProperties)',
+    'pdf.encrypted': 'Encryption (/Encrypt)',
     'pdf.alternates': 'Alternate Image Streams (/Alternates)',
     'pdf.geopdf': 'Geospatial Coordinates (/VP / /Measure)',
     'pdf.opi': 'Prepress File Path (/OPI)',

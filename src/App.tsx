@@ -94,6 +94,8 @@ function renderUiError(err: UiError, m: Messages, locale: Locale): string {
       )
     case 'pdf_hidden_layers':
       return m.errors.pdf_hidden_layers
+    case 'pdf_visible_annotations':
+      return m.errors.pdf_visible_annotations
     case 'pdf_unreadable':
       return m.errors.pdf_unreadable
     case 'image_decode_failed':
@@ -101,11 +103,6 @@ function renderUiError(err: UiError, m: Messages, locale: Locale): string {
     case 'verification_failed':
       return m.errors.verification_failed
   }
-}
-
-function looksEncryptedPdf(bytes: Uint8Array): boolean {
-  const text = new TextDecoder('latin1').decode(bytes)
-  return /(?:trailer|<<)[\s\S]{0,4096}\/Encrypt\s+\d+\s+\d+\s+R/.test(text)
 }
 
 export function App() {
@@ -215,12 +212,6 @@ export function App() {
 
         let pageCount = 1
         if (mime === 'application/pdf') {
-          if (looksEncryptedPdf(bytes)) {
-            bytes.fill(0)
-            setUiError({ kind: 'process', reason: 'pdf_encrypted' })
-            return
-          }
-
           let pdfHandle: Awaited<ReturnType<typeof openPdf>> | null = null
           try {
             pdfHandle = await openPdf(bytes)
@@ -273,7 +264,8 @@ export function App() {
           file,
           bytes,
           mime,
-          pageCount: before.pageCount || pageCount,
+          // pdf.js can count pages in encrypted files; the metadata parser cannot.
+          pageCount: mime === 'application/pdf' ? pageCount : before.pageCount,
           before,
         }))
       } finally {

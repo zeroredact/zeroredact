@@ -18,9 +18,15 @@ Client-side PDF and photo metadata scrubber, page flattener, and pixel-burned re
 - **PII-Free Generic Filenames**:
   - Defaults to generic download filenames (`redacted-document.pdf`, `flattened-document.pdf`, `clean-photo.jpg`) with an inline custom rename field so sensitive input filenames never leak by default.
 
+## Forms, Signatures & Encrypted PDFs
+
+PDFs with form fields, signatures or markup annotations, and PDFs encrypted with only a permissions
+password, can only be **flattened** or redacted. Scrubbing alone would erase visible content or
+cannot decrypt the file.
+
 ## Free Version Limits
 
-- **1 file at a time** (JPEG, PNG, WebP, or unencrypted PDF)
+- **1 file at a time** (JPEG, PNG, WebP, or a PDF that opens without a password)
 - **Up to 5 pages** per PDF
 - **Up to 25 MiB** compressed input size (`<= 50 MP` / `12,000 px` per image side)
 

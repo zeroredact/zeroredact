@@ -135,21 +135,27 @@ describe('validateInputBytes & processFile guardrails', () => {
     })
   })
 
-  it('rejects encrypted PDFs with pdf_encrypted in both scrub_only and pixel_redact modes', async () => {
+  // Whether an encrypted file needs a password is decided by pdf.js in the browser (see
+  // `e2e/forms.spec.ts`); `pdf-lib` scrubbing can never process an encrypted file.
+  it('refuses to scrub an encrypted PDF without flattening (pdf_encrypted)', async () => {
     const locked = new File([await buildEncryptedPdf()], 'locked.pdf', {
       type: 'application/pdf',
     })
-    expect(await processFile(locked)).toMatchObject({
-      ok: false,
-      reason: 'pdf_encrypted',
+    expect(await processFile(locked)).toMatchObject({ ok: false, reason: 'pdf_encrypted' })
+  })
+
+  it('refuses to scrub away form entries (pdf_visible_annotations)', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([200, 150])
+    const field = doc.getForm().createTextField('name')
+    field.setText('Jane Sample')
+    field.addToPage(page, { x: 10, y: 10, width: 120, height: 20 })
+    const form = new File([new Uint8Array(await doc.save())], 'form.pdf', {
+      type: 'application/pdf',
     })
-    expect(
-      await processFile(locked, {
-        redactions: { 0: [{ x: 0.1, y: 0.1, w: 0.3, h: 0.2 }] },
-      }),
-    ).toMatchObject({
+    expect(await processFile(form)).toMatchObject({
       ok: false,
-      reason: 'pdf_encrypted',
+      reason: 'pdf_visible_annotations',
     })
   })
 

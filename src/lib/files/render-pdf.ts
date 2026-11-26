@@ -3,7 +3,7 @@ import { loadPdfLib, loadPdfjs } from './browser-libs'
 import { buildImagePdf, type ImagePage } from './image-pdf'
 import { hasPdfTextLayer, inspectPdf } from './inspect-pdf'
 import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact'
-import { PdfProcessError, isEncryptedPdfError } from './scrub-pdf'
+import { PdfProcessError, isEncryptedPdfBytes, isEncryptedPdfError } from './scrub-pdf'
 import { stripJpegMetadata } from './strip-jpeg'
 
 // PDF rendering for preview, pixel-burned redaction (`redactPdf`), and zero-box page flattening.
@@ -180,42 +180,40 @@ export async function redactPdf(
   bytes: Uint8Array,
   redactions: Redactions,
 ): Promise<RedactPdfOutput> {
-  // Pre-flight structural check with pdf-lib so encrypted, unreadable, and >5-page PDFs are
-  // rejected deterministically BEFORE spawning pdf.js or allocating any canvas pixels.
-  const { PDFDocument } = await loadPdfLib()
-  let preflightPageCount: number
-  try {
-    const doc = await PDFDocument.load(bytes, { updateMetadata: false })
-    if (doc.isEncrypted) {
+  // Pre-flight structural check with pdf-lib so unreadable and >5-page PDFs are rejected
+  // deterministically BEFORE spawning pdf.js or allocating any canvas pixels. pdf-lib cannot decrypt,
+  // so encrypted files skip it: pdf.js rejects those needing a password, and the page limit is
+  // re-checked after opening.
+  if (!isEncryptedPdfBytes(bytes)) {
+    const { PDFDocument } = await loadPdfLib()
+    let preflightPageCount: number
+    try {
+      const doc = await PDFDocument.load(bytes, { updateMetadata: false })
+      preflightPageCount = doc.getPageCount()
+    } catch (error) {
+      if (error instanceof PdfProcessError) throw error
+      if (isEncryptedPdfError(error)) {
+        throw new PdfProcessError(
+          'pdf_encrypted',
+          'This PDF is password-protected or encrypted. Remove the password first and try again.',
+        )
+      }
       throw new PdfProcessError(
-        'pdf_encrypted',
-        'This PDF is password-protected or encrypted. Remove the password first and try again.',
+        'pdf_unreadable',
+        'Could not read this PDF. The file may be corrupted or use an unsupported structure.',
       )
     }
-    preflightPageCount = doc.getPageCount()
-  } catch (error) {
-    if (error instanceof PdfProcessError) throw error
-    if (isEncryptedPdfError(error)) {
-      throw new PdfProcessError(
-        'pdf_encrypted',
-        'This PDF is password-protected or encrypted. Remove the password first and try again.',
-      )
-    }
-    throw new PdfProcessError(
-      'pdf_unreadable',
-      'Could not read this PDF. The file may be corrupted or use an unsupported structure.',
-    )
-  }
 
-  if (preflightPageCount === 0) {
-    throw new PdfProcessError('pdf_unreadable', 'This PDF contains no pages.')
-  }
-  if (preflightPageCount > FREE_MAX_PDF_PAGES) {
-    throw new PdfProcessError(
-      'pdf_too_many_pages',
-      `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${preflightPageCount} pages).`,
-      preflightPageCount,
-    )
+    if (preflightPageCount === 0) {
+      throw new PdfProcessError('pdf_unreadable', 'This PDF contains no pages.')
+    }
+    if (preflightPageCount > FREE_MAX_PDF_PAGES) {
+      throw new PdfProcessError(
+        'pdf_too_many_pages',
+        `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${preflightPageCount} pages).`,
+        preflightPageCount,
+      )
+    }
   }
 
   if (typeof document === 'undefined') {

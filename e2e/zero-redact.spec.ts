@@ -595,7 +595,7 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     const encryptedPdf = await createEncryptedTestPdf()
     await fileInput.setInputFiles(toFilePayload('locked.pdf', 'application/pdf', encryptedPdf))
     await expect(errorBanner).toBeVisible()
-    await expect(errorBanner).toContainText('Encrypted or password-protected PDFs')
+    await expect(errorBanner).toContainText('needs a password')
 
     // 4. Multi-file selection (2 files)
     const onePagePdf = await createDirtyTestPdf({ pages: 1, embedDirtyJpeg: false })

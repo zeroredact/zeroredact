@@ -39,6 +39,7 @@ export type PdfErrorReason =
   | 'pdf_encrypted'
   | 'pdf_too_many_pages'
   | 'pdf_hidden_layers'
+  | 'pdf_visible_annotations'
   | 'pdf_unreadable'
   | 'verification_failed'
 
@@ -68,6 +69,41 @@ export type ScrubPdfOutput = {
 
 const latin1 = new TextDecoder('latin1')
 
+/**
+ * Whether the file declares encryption. Many fillable bank and government forms are encrypted with
+ * only a permissions password: viewers open them freely, but `pdf-lib` cannot decrypt them.
+ */
+export function isEncryptedPdfBytes(bytes: Uint8Array): boolean {
+  return /(?:trailer|<<)[\s\S]{0,4096}\/Encrypt\s+\d+\s+\d+\s+R/.test(latin1.decode(bytes))
+}
+
+// Annotations whose removal does not change what the page says: links, comment pop-ups and
+// sticky-note icons (their contents are exactly what scrubbing should remove).
+const REMOVABLE_ANNOTS = new Set(['Link', 'Popup', 'Text'])
+const ANNOT_HIDDEN_FLAG = 2
+
+/**
+ * Whether any page shows form fields, signatures, stamps or markup drawn as annotations. Scrubbing
+ * drops annotations, so such a document must be flattened or that content silently disappears.
+ */
+export function hasVisibleAnnotations(
+  doc: PdfDocument,
+  { PDFName, PDFDict, PDFArray, PDFNumber }: typeof import('pdf-lib'),
+): boolean {
+  return doc.getPages().some((page) => {
+    const annots = page.node.lookup(PDFName.of('Annots'))
+    if (!(annots instanceof PDFArray)) return false
+    return annots.asArray().some((entry) => {
+      const annot = doc.context.lookup(entry)
+      if (!(annot instanceof PDFDict)) return false
+      const subtype = annot.lookup(PDFName.of('Subtype'))
+      if (subtype instanceof PDFName && REMOVABLE_ANNOTS.has(subtype.decodeText())) return false
+      const flags = annot.lookup(PDFName.of('F'))
+      return !(flags instanceof PDFNumber && flags.asNumber() & ANNOT_HIDDEN_FLAG)
+    })
+  })
+}
+
 function dictHasLayerKeys(dict: PdfDictType): boolean {
   for (const [key] of dict.entries()) {
     if (LAYER_KEYS.has(key.decodeText())) return true
@@ -76,8 +112,8 @@ function dictHasLayerKeys(dict: PdfDictType): boolean {
 }
 
 export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
-  const { PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFArray, PDFRef } =
-    await loadPdfLib()
+  const pdfLib = await loadPdfLib()
+  const { PDFDocument, PDFName, PDFDict, PDFStream, PDFRawStream, PDFArray, PDFRef } = pdfLib
 
   let source: PdfDocument
   let pageCount: number
@@ -112,6 +148,13 @@ export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
       'pdf_too_many_pages',
       `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${pageCount} pages).`,
       pageCount,
+    )
+  }
+
+  if (hasVisibleAnnotations(source, pdfLib)) {
+    throw new PdfProcessError(
+      'pdf_visible_annotations',
+      'This PDF has form fields, signatures or markup that scrubbing would erase. Use Flatten Pages mode instead.',
     )
   }
 

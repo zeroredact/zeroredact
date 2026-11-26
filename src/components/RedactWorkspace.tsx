@@ -100,7 +100,8 @@ export function RedactWorkspace({
 }: RedactWorkspaceProps) {
   const { m } = useI18n()
   const isPdf = !isImageMime(mime)
-  const requiresFlatten = pdfContentRisks.some((r) => r.requiresFlatten)
+  const flattenReason = pdfContentRisks.find((r) => r.requiresFlatten)?.code
+  const requiresFlatten = flattenReason !== undefined
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const pdfRef = useRef<PdfHandle | null>(null)
 
@@ -129,15 +130,19 @@ export function RedactWorkspace({
     [onRedactionsChange, redactions],
   )
 
+  // History spans all pages, so move to the page being changed: a box must never disappear
+  // unseen from a page the user believes is redacted.
   const handleUndo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.length === 0) return prev
-      const previous = prev[prev.length - 1]!
-      onRedactionsChange(previous)
-      setSelectedBoxIdx(null)
-      return prev.slice(0, -1)
-    })
-  }, [onRedactionsChange])
+    const previous = history[history.length - 1]
+    if (!previous) return
+    const changed = Array.from({ length: pageCount }, (_, i) => i).filter(
+      (i) => JSON.stringify(redactions[i] ?? []) !== JSON.stringify(previous[i] ?? []),
+    )
+    if (changed.length > 0 && !changed.includes(page)) setPage(changed[0]!)
+    setHistory(history.slice(0, -1))
+    onRedactionsChange(previous)
+    setSelectedBoxIdx(null)
+  }, [history, onRedactionsChange, page, pageCount, redactions])
 
   // Open PDF handle OR decode single photo once directly onto the preview canvas, immediately
   // closing the full-resolution ImageBitmap so large photos never stay resident in RAM.
@@ -493,9 +498,13 @@ export function RedactWorkspace({
                 <span>{m.workspace.scrubOnlyCardTitle}</span>
               </span>
               <span className="mt-1 text-[11px] leading-relaxed text-ink-soft">
-                {requiresFlatten
-                  ? m.workspace.scrubOnlyCardUnavailable
-                  : m.workspace.scrubOnlyCardDesc}
+                {flattenReason === 'encrypted'
+                  ? m.workspace.scrubOnlyUnavailableEncrypted
+                  : flattenReason === 'visible_annotations'
+                    ? m.workspace.scrubOnlyUnavailableAnnotations
+                    : requiresFlatten
+                      ? m.workspace.scrubOnlyCardUnavailable
+                      : m.workspace.scrubOnlyCardDesc}
               </span>
             </button>
           </div>

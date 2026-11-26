@@ -36,6 +36,8 @@ export {
 export {
   PdfProcessError,
   isEncryptedPdfError,
+  isEncryptedPdfBytes,
+  hasVisibleAnnotations,
   scrubPdf,
   type PdfErrorReason,
   type ScrubPdfOutput,
