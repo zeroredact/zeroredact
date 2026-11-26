@@ -70,8 +70,8 @@
         "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
         "image": "https://zeroredact.com/og-image.png",
         "featureList": [
-          "Pixel-burned redaction of PDFs and photos",
-          "Removes EXIF, GPS, XMP and PDF document metadata",
+          "Pixel-burned redaction of PDFs and photos, with boxes drawn by hand",
+          "Automatically removes EXIF, GPS, XMP and PDF document metadata from every export",
           "Flattens PDF pages to remove hidden layers, cropped content and invisible text",
           "No uploads: files never leave the browser",
           "Works offline"
@@ -102,13 +102,17 @@
         <h2 class="mt-8 text-base font-semibold text-ink">What it does</h2>
         <ul class="mt-2 list-disc space-y-1 pl-5">
           <li>
-            <strong>Pixel-burned redaction.</strong> The pixels under each black box are replaced,
-            so the hidden text or image cannot be copied, searched or recovered. Redacted PDFs are
-            rebuilt as image-only PDFs with no selectable text.
+            <strong>Pixel-burned redaction, by hand.</strong> You draw the black boxes yourself over
+            anything you want hidden; ZeroRedact does not search for names or account numbers for
+            you. The pixels under each box are replaced, so the hidden text or image cannot be
+            copied, searched or recovered. Redacted PDFs are rebuilt as image-only PDFs with no
+            selectable text.
           </li>
           <li>
-            <strong>Metadata removal.</strong> Strips EXIF, GPS, XMP and PDF document info,
-            including EXIF inside images embedded in PDFs, and shows what was found and removed.
+            <strong>Automatic metadata removal.</strong> Every file you export has its hidden
+            metadata stripped, with or without boxes: EXIF, GPS location, camera details, XMP and
+            PDF document info such as author and creator software, including EXIF inside images
+            embedded in PDFs. It shows what was found and checks the output to confirm none is left.
           </li>
           <li>
             <strong>PDF flattening.</strong> Removes hidden layers, content cropped out of view,
