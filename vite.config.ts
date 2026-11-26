@@ -90,7 +90,8 @@ export function resolveHeadersForPath(rules: HeaderRule[], pathname: string): Ma
 function collectDistFiles(dir: string, prefix = ''): Array<{ url: string; fullPath: string }> {
   const results: Array<{ url: string; fullPath: string }> = []
   for (const entry of readdirSync(dir)) {
-    if (entry === '_headers' || entry === 'sw.js' || entry.endsWith('.map')) continue
+    // og-image.png is only fetched by link-preview crawlers, so keep it out of the offline download.
+    if (['_headers', 'sw.js', 'og-image.png'].includes(entry) || entry.endsWith('.map')) continue
     const full = join(dir, entry)
     const rel = posix.join(prefix, entry)
     if (statSync(full).isDirectory()) {

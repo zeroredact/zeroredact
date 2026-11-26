@@ -1,0 +1,141 @@
+<!doctype html>
+<!-- Source for public/og-image.png (1200x630 social preview). Regenerate with:
+     node scripts/render-og-image.mjs -->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url('../public/fonts/inter-latin-wght.woff2') format('woff2-variations');
+        font-weight: 100 900;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        font-family: Inter, sans-serif;
+        font-feature-settings: 'cv11';
+        background: #fafaf9;
+        color: #1c1917;
+        display: flex;
+        align-items: center;
+        gap: 56px;
+        padding: 0 80px;
+      }
+      .text {
+        flex: 1;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 22px;
+      }
+      .brand svg {
+        width: 84px;
+        height: 84px;
+      }
+      .brand span {
+        font-size: 64px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+      h1 {
+        margin-top: 40px;
+        font-size: 50px;
+        white-space: nowrap;
+        line-height: 1.12;
+        font-weight: 650;
+        letter-spacing: -0.025em;
+      }
+      p {
+        margin-top: 26px;
+        font-size: 27px;
+        line-height: 1.4;
+        color: #57534e;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 34px;
+        padding: 10px 20px;
+        border: 2px solid #d6d3d1;
+        border-radius: 999px;
+        background: #fff;
+        font-size: 22px;
+        font-weight: 550;
+      }
+      .pill i {
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #15803d;
+      }
+      .doc {
+        width: 300px;
+        height: 400px;
+        flex-shrink: 0;
+        background: #fff;
+        border: 2px solid #e7e5e4;
+        border-radius: 18px;
+        box-shadow:
+          0 2px 4px rgb(28 25 23 / 0.05),
+          0 24px 48px -16px rgb(28 25 23 / 0.22);
+        padding: 40px 34px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+        transform: rotate(2.5deg);
+      }
+      .doc b {
+        display: block;
+        height: 16px;
+        border-radius: 5px;
+        background: #e7e5e4;
+      }
+      .doc b.x {
+        height: 30px;
+        background: #1c1917;
+      }
+      .doc b.h {
+        height: 22px;
+        width: 70%;
+        background: #a8a29e;
+        margin-bottom: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="text">
+      <div class="brand">
+        <svg viewBox="0 0 512 512" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#1C1917" />
+          <rect x="112" y="128" width="288" height="56" rx="14" fill="#FAFAF9" />
+          <rect x="112" y="216" width="176" height="80" rx="14" fill="#FAFAF9" />
+          <rect x="112" y="328" width="288" height="56" rx="14" fill="#78716C" />
+          <circle cx="360" cy="256" r="40" fill="#EA580C" />
+        </svg>
+        <span>ZeroRedact</span>
+      </div>
+      <h1>Black out PDFs and photos.<br />Nothing gets uploaded.</h1>
+      <p>Remove hidden metadata and burn redactions into the pixels, right in your browser.</p>
+      <div class="pill"><i></i>Free · Works offline</div>
+    </div>
+    <div class="doc" aria-hidden="true">
+      <b class="h"></b>
+      <b style="width: 88%"></b>
+      <b class="x" style="width: 74%"></b>
+      <b style="width: 95%"></b>
+      <b class="x" style="width: 58%"></b>
+      <b style="width: 80%"></b>
+      <b style="width: 92%"></b>
+      <b class="x" style="width: 84%"></b>
+      <b style="width: 66%"></b>
+    </div>
+  </body>
+</html>
