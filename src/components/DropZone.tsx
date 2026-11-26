@@ -3,6 +3,7 @@ import { AlertCircle, FileSpreadsheet, FileUp, Image as ImageIcon, Loader2 } fro
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent } from '~/components/ui/card'
+import { useI18n } from '~/i18n/context'
 import { cn } from '~/lib/utils'
 import { FREE_MAX_PDF_PAGES, MAX_FILE_MB } from '~/types/files'
 
@@ -21,6 +22,7 @@ export function DropZone({
   onLoadSamplePhoto,
   onLoadSamplePdf,
 }: DropZoneProps) {
+  const { m } = useI18n()
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
 
@@ -45,7 +47,7 @@ export function DropZone({
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div className="flex-1">
-            <p className="font-medium">Unable to load file</p>
+            <p className="font-medium">{m.dropzone.unableToLoad}</p>
             <p className="mt-0.5 text-xs text-danger/90">{error}</p>
           </div>
         </div>
@@ -57,7 +59,7 @@ export function DropZone({
             role="button"
             tabIndex={busy ? -1 : 0}
             aria-disabled={busy}
-            aria-label="Drop a single photo or PDF here, or press Enter to browse files"
+            aria-label={m.dropzone.ariaLabel}
             onDragEnter={(e) => {
               e.preventDefault()
               if (!busy) setDragging(true)
@@ -116,23 +118,21 @@ export function DropZone({
             </div>
 
             <p className="mt-4 text-base font-semibold text-ink">
-              {busy ? 'Inspecting file locally…' : 'Drop a photo or PDF here, or click to browse'}
+              {busy ? m.dropzone.inspecting : m.dropzone.prompt}
             </p>
-            <p className="mt-1 max-w-md text-xs text-ink-soft">
-              Processed 100% inside your browser tab. Nothing is uploaded or stored on any server.
-            </p>
+            <p className="mt-1 max-w-md text-xs text-ink-soft">{m.dropzone.subtitle}</p>
 
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <Badge tone="neutral">1 file at a time</Badge>
-              <Badge tone="neutral">PDF up to {FREE_MAX_PDF_PAGES} pages</Badge>
-              <Badge tone="neutral">JPEG, PNG, WebP up to {MAX_FILE_MB} MB</Badge>
+              <Badge tone="neutral">{m.dropzone.singleFileBadge}</Badge>
+              <Badge tone="neutral">{m.dropzone.pdfLimitBadge(FREE_MAX_PDF_PAGES)}</Badge>
+              <Badge tone="neutral">{m.dropzone.imageLimitBadge(MAX_FILE_MB)}</Badge>
             </div>
           </div>
 
           <div className="mt-5 flex flex-col justify-between gap-3 rounded-lg border border-line bg-subtle/70 px-4 py-3 sm:flex-row sm:items-center">
             <div className="text-xs text-ink-soft">
-              <span className="font-medium text-ink">Test instantly:</span> Load a synthetic file
-              with planted GPS, camera EXIF, and hidden PDF metadata.
+              <span className="font-medium text-ink">{m.dropzone.testInstantlyLabel}</span>{' '}
+              {m.dropzone.testInstantlyDesc}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -144,7 +144,7 @@ export function DropZone({
                 onClick={onLoadSamplePhoto}
               >
                 <ImageIcon className="h-3.5 w-3.5 text-accent-ink" aria-hidden="true" />
-                <span>Try Sample Photo (GPS + EXIF)</span>
+                <span>{m.dropzone.samplePhotoBtn}</span>
               </Button>
               <Button
                 type="button"
@@ -155,7 +155,7 @@ export function DropZone({
                 onClick={onLoadSamplePdf}
               >
                 <FileSpreadsheet className="h-3.5 w-3.5 text-accent-ink" aria-hidden="true" />
-                <span>Try Sample PDF (2-Page Statement)</span>
+                <span>{m.dropzone.samplePdfBtn}</span>
               </Button>
             </div>
           </div>

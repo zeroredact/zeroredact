@@ -113,6 +113,8 @@ export interface PdfContentRisk {
   code: PdfContentRiskCode
   title: string
   detail: string
+  /** Optional 1-based page numbers affected (e.g. cropped pages). */
+  pages?: number[]
   /** When `true`, `scrub_only` is unsafe (e.g. `/OCProperties` switched-off layers become visible) and flattening is required. */
   requiresFlatten?: boolean
 }
@@ -240,4 +242,9 @@ export interface ProcessFileOutput {
 /** Discriminated union returned by `processFile` so callers handle guardrail & verification errors cleanly. */
 export type ProcessFileResult =
   | ({ ok: true } & ProcessFileOutput)
-  | { ok: false; reason: ProcessFileErrorReason; message: string }
+  | {
+      ok: false
+      reason: ProcessFileErrorReason
+      message: string
+      meta?: { pageCount?: number; width?: number; height?: number }
+    }

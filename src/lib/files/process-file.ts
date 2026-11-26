@@ -25,7 +25,12 @@ import { stripImage } from './strip-image'
 
 export type ValidateInputResult =
   | { ok: true; mime: SupportedMime; imageDimensions?: ImageDimensions }
-  | { ok: false; reason: ProcessFileErrorReason; message: string }
+  | {
+      ok: false
+      reason: ProcessFileErrorReason
+      message: string
+      meta?: { width?: number; height?: number }
+    }
 
 /**
  * Validates raw input size, magic-byte MIME (`PDF`, `JPEG`, `PNG`, `WebP`), and container-header
@@ -75,6 +80,7 @@ export function validateInputBytes(bytes: Uint8Array): ValidateInputResult {
         ok: false,
         reason: 'image_too_large',
         message: `Image dimensions (${dims.width.toLocaleString()} × ${dims.height.toLocaleString()} px, ${mp} MP) exceed the ${MAX_IMAGE_PIXELS / 1_000_000} MP / ${MAX_IMAGE_DIMENSION.toLocaleString()} px memory limit.`,
+        meta: { width: dims.width, height: dims.height },
       }
     }
     return { ok: true, mime, imageDimensions: dims }
@@ -409,7 +415,12 @@ export async function processFile(
     }
   } catch (error) {
     if (error instanceof PdfProcessError) {
-      return { ok: false, reason: error.reason, message: error.message }
+      return {
+        ok: false,
+        reason: error.reason,
+        message: error.message,
+        ...(error.pageCount !== undefined ? { meta: { pageCount: error.pageCount } } : {}),
+      }
     }
     return {
       ok: false,

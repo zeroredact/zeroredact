@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { Button } from '~/components/ui/button'
+import { useI18n } from '~/i18n/context'
 import {
   SW_HTTP_CSP,
   ZERO_UPLOAD_CSP,
@@ -20,6 +21,7 @@ import {
 } from '~/lib/pwa'
 
 export function ZeroUploadBadge() {
+  const { m } = useI18n()
   const [swStatus, setSwStatus] = useState<SwStatus>(() => getSwStatus())
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
@@ -50,10 +52,10 @@ export function ZeroUploadBadge() {
   }, [open])
 
   const offlineLabel = !online
-    ? 'Airplane / Offline Active'
+    ? m.header.statusOffline
     : swStatus === 'ready'
-      ? 'Offline Cache Ready'
-      : 'Local Browser Tab'
+      ? m.header.statusCacheReady
+      : m.header.statusLocalTab
 
   return (
     <>
@@ -63,7 +65,7 @@ export function ZeroUploadBadge() {
           className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-surface px-3 py-1 text-xs font-medium text-ink shadow-xs"
         >
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
-          <span>100% Local · connect-src &apos;none&apos; · Works Offline</span>
+          <span>{m.header.badgeText}</span>
           <span className="hidden h-3 w-px bg-line sm:inline-block" aria-hidden="true" />
           <span className="hidden items-center gap-1 text-ink-soft sm:inline-flex">
             {online ? (
@@ -85,7 +87,7 @@ export function ZeroUploadBadge() {
           onClick={() => setOpen(true)}
         >
           <Lock className="h-3.5 w-3.5 text-ink-soft" aria-hidden="true" />
-          <span>Verify Zero-Upload</span>
+          <span>{m.header.verifyButton}</span>
         </Button>
       </div>
 
@@ -108,89 +110,91 @@ export function ZeroUploadBadge() {
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
                     <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    <span>Verifiable Local Processing</span>
+                    <span>{m.modal.eyebrow}</span>
                   </div>
                   <h2 id={dialogTitleId} className="mt-1 text-lg font-semibold text-ink">
-                    How to Verify Zero-Upload &amp; Security Boundaries
+                    {m.modal.title}
                   </h2>
                 </div>
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
-                  aria-label="Close verification dialog"
+                  aria-label={m.modal.closeAriaLabel}
                   onClick={() => setOpen(false)}
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
 
-              <p className="mt-2 text-sm text-ink-soft">
-                ZeroRedact has no backend server, upload endpoints, or analytics. All PDF and image
-                bytes are parsed and rebuilt locally inside your browser tab.
-              </p>
+              <p className="mt-2 text-sm text-ink-soft">{m.modal.intro}</p>
 
               <div className="mt-4 space-y-3 text-sm">
                 <div className="rounded-lg border border-line bg-subtle p-3.5">
-                  <p className="font-medium text-ink">
-                    1. Inspect HTTP Headers &amp; Network Traffic in DevTools
-                  </p>
+                  <p className="font-medium text-ink">{m.modal.step1Title}</p>
                   <p className="mt-1 text-xs text-ink-soft">
-                    Open DevTools (
-                    <kbd className="rounded border border-line bg-surface px-1">⌥⌘I</kbd> or{' '}
-                    <kbd className="rounded border border-line bg-surface px-1">F12</kbd>) →{' '}
-                    <strong>Network</strong>. Verify that both the HTML document and{' '}
-                    <code className="font-mono text-ink">pdf.worker.min-*.mjs</code> are served with
-                    an HTTP <code className="font-mono text-ink">Content-Security-Policy</code>{' '}
-                    header containing{' '}
-                    <code className="font-mono text-ink">connect-src &apos;none&apos;</code> (a{' '}
-                    <code className="font-mono text-ink">&lt;meta&gt;</code> tag alone does not
-                    govern dedicated Web Workers). Clear the log and process a file: you will see{' '}
-                    <strong>0 requests</strong>.
+                    {m.modal.step1BeforeKbd}
+                    <kbd className="rounded border border-line bg-surface px-1">⌥⌘I</kbd>
+                    {m.modal.step1Or}
+                    <kbd className="rounded border border-line bg-surface px-1">F12</kbd>
+                    {m.modal.step1BeforeNetwork}
+                    <strong>{m.modal.step1NetworkLabel}</strong>
+                    {m.modal.step1BeforeWorker}
+                    <code className="font-mono text-ink">pdf.worker.min-*.mjs</code>
+                    {m.modal.step1BeforeHeader}
+                    <code className="font-mono text-ink">Content-Security-Policy</code>
+                    {m.modal.step1BeforeCspValue}
+                    <code className="font-mono text-ink">{m.landing.cards.cspCode}</code>
+                    {m.modal.step1AfterCspValue}
+                    <code className="font-mono text-ink">&lt;meta&gt;</code>
+                    {m.modal.step1MetaNote}
+                    <strong>{m.modal.step1ZeroRequests}</strong>
+                    {m.modal.step1End}
                   </p>
                 </div>
 
                 <div className="rounded-lg border border-line bg-subtle p-3.5">
                   <p className="flex items-center gap-1.5 font-medium text-ink">
                     <Plane className="h-4 w-4 text-accent-ink" aria-hidden="true" />
-                    <span>2. Disconnect Wi-Fi / Turn On Airplane Mode</span>
+                    <span>{m.modal.step2Title}</span>
                   </p>
                   <p className="mt-1 text-xs text-ink-soft">
-                    Once the offline cache is ready, turn off Wi-Fi or set DevTools Network to{' '}
-                    <strong>Offline</strong>. Reloading, scrubbing, flattening, and redacting work
-                    entirely offline.
+                    {m.modal.step2BeforeOffline}
+                    <strong>{m.modal.step2OfflineBold}</strong>
+                    {m.modal.step2AfterOffline}
                   </p>
                 </div>
 
                 <div className="rounded-lg border border-warning/30 bg-warning-subtle/60 p-3.5">
                   <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                     <AlertTriangle className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
-                    <span>What Browser CSP Covers — and What It Cannot</span>
+                    <span>{m.modal.limitsTitle}</span>
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-ink-soft">
-                    HTTP <code className="font-mono text-ink">connect-src &apos;none&apos;</code>{' '}
-                    blocks <code className="font-mono text-ink">fetch</code>,{' '}
+                    {m.modal.limitsPrefix}
+                    <code className="font-mono text-ink">{m.landing.cards.cspCode}</code>
+                    {m.modal.limitsMid1}
+                    <code className="font-mono text-ink">fetch</code>,{' '}
                     <code className="font-mono text-ink">XMLHttpRequest</code>,{' '}
                     <code className="font-mono text-ink">WebSocket</code>,{' '}
-                    <code className="font-mono text-ink">EventSource</code>, and{' '}
-                    <code className="font-mono text-ink">sendBeacon</code> in both the page and the
-                    PDF worker. Browser CSP cannot block WebRTC STUN UDP probes or top-level page
-                    navigations; ZeroRedact addresses those by keeping a minimal, auditable
-                    dependency set with zero{' '}
-                    <code className="font-mono text-ink">RTCPeerConnection</code> usage and zero
-                    external links.
+                    <code className="font-mono text-ink">EventSource</code>
+                    {m.modal.limitsAnd}
+                    <code className="font-mono text-ink">sendBeacon</code>
+                    {m.modal.limitsMid2}
+                    <code className="font-mono text-ink">RTCPeerConnection</code>
+                    {m.modal.limitsSuffix}
                   </p>
                 </div>
 
                 <div>
                   <p className="text-xs font-medium tracking-wide text-muted uppercase">
-                    App &amp; Worker HTTP CSP (/*)
+                    {m.modal.appWorkerCspHeading}
                   </p>
                   <pre className="mt-1.5 overflow-x-auto rounded-lg border border-line bg-ink p-3 font-mono text-xs leading-relaxed text-canvas">
                     {ZERO_UPLOAD_CSP}
                   </pre>
                   <p className="mt-2 text-xs font-medium tracking-wide text-muted uppercase">
-                    Service Worker HTTP CSP (/sw.js only)
+                    {m.modal.swCspHeading}
                   </p>
                   <pre className="mt-1.5 overflow-x-auto rounded-lg border border-line bg-ink p-2.5 font-mono text-xs leading-relaxed text-canvas">
                     {SW_HTTP_CSP}
@@ -200,7 +204,7 @@ export function ZeroUploadBadge() {
 
               <div className="mt-5 flex justify-end">
                 <Button type="button" onClick={() => setOpen(false)}>
-                  Done
+                  {m.modal.done}
                 </Button>
               </div>
             </div>

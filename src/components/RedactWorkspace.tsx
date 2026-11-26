@@ -18,6 +18,7 @@ import {
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardHeader } from '~/components/ui/card'
+import { useI18n } from '~/i18n/context'
 import { countBoxes, normalizeBox, openPdf, pointInRect, type PdfHandle } from '~/lib/files'
 import { cn } from '~/lib/utils'
 import {
@@ -81,6 +82,7 @@ export function RedactWorkspace({
   onScrubAndVerify,
   onResetFile,
 }: RedactWorkspaceProps) {
+  const { m } = useI18n()
   const isPdf = !isImageMime(mime)
   const requiresFlatten = pdfContentRisks.some((r) => r.requiresFlatten)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -282,7 +284,7 @@ export function RedactWorkspace({
         {isPdf && totalBoxes === 0 && (
           <div
             role="group"
-            aria-label="PDF processing strategy"
+            aria-label={m.workspace.strategyGroupAriaLabel}
             className="grid gap-2 sm:grid-cols-2"
           >
             <button
@@ -299,11 +301,10 @@ export function RedactWorkspace({
             >
               <span className="flex items-center gap-1.5 font-semibold text-ink">
                 <Layers className="h-3.5 w-3.5 text-accent-ink" aria-hidden="true" />
-                <span>Flatten Pages to Pixels (Safer)</span>
+                <span>{m.workspace.flattenCardTitle}</span>
               </span>
               <span className="mt-1 text-[11px] leading-relaxed text-ink-soft">
-                Rasterizes all pages into flat images. Destroys hidden layers, cropped margins, OCR
-                text, and text under existing black boxes.
+                {m.workspace.flattenCardDesc}
               </span>
             </button>
 
@@ -324,12 +325,12 @@ export function RedactWorkspace({
             >
               <span className="flex items-center gap-1.5 font-semibold text-ink">
                 <Sparkles className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                <span>Metadata Scrub Only (Keep Vector Text)</span>
+                <span>{m.workspace.scrubOnlyCardTitle}</span>
               </span>
               <span className="mt-1 text-[11px] leading-relaxed text-ink-soft">
                 {requiresFlatten
-                  ? 'Unavailable: PDF has optional content layers (/OCProperties) that require flattening.'
-                  : 'Strips metadata & embedded JPEG EXIF while keeping crisp text. Keeps text under prior shapes & crops.'}
+                  ? m.workspace.scrubOnlyCardUnavailable
+                  : m.workspace.scrubOnlyCardDesc}
               </span>
             </button>
           </div>
@@ -355,33 +356,25 @@ export function RedactWorkspace({
             {totalBoxes > 0 ? (
               <>
                 <span className="font-semibold text-ink">
-                  Mode: Pixel-Burned Redaction ({totalBoxes} {totalBoxes === 1 ? 'box' : 'boxes'})
+                  {m.workspace.modePixelRedactTitle(totalBoxes)}
                 </span>{' '}
-                — Regions redacted by you are burned into solid black pixels.{' '}
+                — {m.workspace.modePixelRedactBody}{' '}
                 {isPdf
-                  ? 'Every PDF page will be flattened into an image-only PDF with 0 selectable text or font layers remaining.'
-                  : 'Original pixels under each box are permanently replaced before JPEG encoding.'}
+                  ? m.workspace.modePixelRedactPdfDetail
+                  : m.workspace.modePixelRedactImageDetail}
               </>
             ) : effectiveFlatten ? (
               <>
-                <span className="font-semibold text-ink">
-                  Mode: Flatten Pages to Pixels (0 boxes)
-                </span>{' '}
-                — Every PDF page will be rasterized into a clean image-only PDF with 0 selectable
-                text, 0 hidden layers, and 0 off-crop content. Drag on the preview to add black
-                redaction boxes if needed.
+                <span className="font-semibold text-ink">{m.workspace.modeFlattenTitle}</span> —{' '}
+                {m.workspace.modeFlattenBody}
               </>
             ) : (
               <>
-                <span className="font-semibold text-ink">Mode: Metadata Scrub Only (0 boxes)</span>{' '}
-                — Strips container metadata
-                {isPdf
-                  ? ' and embedded JPEG EXIF while keeping selectable vector PDF text.'
-                  : '.'}{' '}
+                <span className="font-semibold text-ink">{m.workspace.modeScrubOnlyTitle}</span> —{' '}
+                {isPdf ? m.workspace.modeScrubOnlyPdfBody : m.workspace.modeScrubOnlyImageBody}{' '}
                 {isPdf && (hasTextLayer || pdfContentRisks.length > 0) && (
                   <span className="font-medium text-ink">
-                    Note: Text under pre-existing rectangles, cropped margins, and OCR text stay
-                    selectable unless you choose Flatten Pages or draw a redaction box.
+                    {m.workspace.modeScrubOnlyPdfCaution}
                   </span>
                 )}
               </>
@@ -401,17 +394,17 @@ export function RedactWorkspace({
                   className="h-7 px-2"
                   data-testid="prev-page-btn"
                   disabled={renderStatus !== 'ready' || page === 0}
-                  aria-label="Previous page"
+                  aria-label={m.workspace.prevPageAriaLabel}
                   onClick={() => {
                     setPage((p) => Math.max(0, p - 1))
                     setSelectedBoxIdx(null)
                   }}
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Prev</span>
+                  <span>{m.workspace.prevPage}</span>
                 </Button>
                 <span aria-live="polite" className="px-1.5 text-xs font-medium text-ink">
-                  Page {page + 1} of {pageCount}
+                  {m.workspace.pageOf(page + 1, pageCount)}
                 </span>
                 <Button
                   type="button"
@@ -420,13 +413,13 @@ export function RedactWorkspace({
                   className="h-7 px-2"
                   data-testid="next-page-btn"
                   disabled={renderStatus !== 'ready' || page >= pageCount - 1}
-                  aria-label="Next page"
+                  aria-label={m.workspace.nextPageAriaLabel}
                   onClick={() => {
                     setPage((p) => Math.min(pageCount - 1, p + 1))
                     setSelectedBoxIdx(null)
                   }}
                 >
-                  <span>Next</span>
+                  <span>{m.workspace.nextPage}</span>
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </div>
@@ -435,7 +428,7 @@ export function RedactWorkspace({
             <div
               className="flex items-center gap-1 rounded-lg border border-line bg-subtle/60 p-1"
               role="group"
-              aria-label="Zoom level"
+              aria-label={m.workspace.zoomAriaLabel}
             >
               <ZoomIn className="ml-1.5 h-3.5 w-3.5 text-muted" aria-hidden="true" />
               {(['fit', 100, 150, 200] as const).map((level) => (
@@ -450,7 +443,7 @@ export function RedactWorkspace({
                       : 'text-ink-soft hover:text-ink',
                   )}
                 >
-                  {level === 'fit' ? 'Fit' : `${level}%`}
+                  {level === 'fit' ? m.workspace.zoomFit : `${level}%`}
                 </button>
               ))}
             </div>
@@ -466,7 +459,7 @@ export function RedactWorkspace({
               onClick={handleUndo}
             >
               <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Undo</span>
+              <span>{m.workspace.undo}</span>
             </Button>
             <Button
               type="button"
@@ -480,7 +473,7 @@ export function RedactWorkspace({
               }}
             >
               <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Clear Page</span>
+              <span>{m.workspace.clearPage}</span>
             </Button>
             <Button
               type="button"
@@ -494,7 +487,7 @@ export function RedactWorkspace({
               }}
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Clear All</span>
+              <span>{m.workspace.clearAll}</span>
             </Button>
           </div>
         </div>
@@ -519,7 +512,7 @@ export function RedactWorkspace({
                       : 'border-line bg-surface text-ink-soft hover:bg-subtle',
                   )}
                 >
-                  <span>Page {idx + 1}</span>
+                  <span>{m.workspace.pageButton(idx + 1)}</span>
                   {count > 0 && (
                     <span
                       className={cn(
@@ -541,7 +534,7 @@ export function RedactWorkspace({
         {renderStatus === 'loading' && (
           <div className="flex min-h-72 items-center justify-center rounded-xl border border-line bg-subtle/50 p-8 text-sm text-ink-soft">
             <Loader2 className="mr-2 h-4 w-4 animate-spin text-accent-ink" aria-hidden="true" />
-            <span>Rendering local preview…</span>
+            <span>{m.workspace.renderingPreview}</span>
           </div>
         )}
 
@@ -551,7 +544,7 @@ export function RedactWorkspace({
             className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger-subtle p-4 text-sm text-danger"
           >
             <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Preview could not be rendered for this file.</span>
+            <span>{m.workspace.renderError}</span>
           </div>
         )}
 
@@ -565,7 +558,7 @@ export function RedactWorkspace({
             <canvas
               ref={canvasRef}
               data-testid="redact-canvas"
-              aria-label={`Redaction canvas for ${file.name}, page ${page + 1} of ${pageCount}. Drag to draw a solid black redaction box.`}
+              aria-label={m.workspace.canvasAriaLabel(file.name, page + 1, pageCount)}
               className={cn(
                 'block h-auto cursor-crosshair touch-none rounded-sm border border-line-strong bg-white select-none',
                 zoom === 'fit' ? 'max-w-full' : 'w-full',
@@ -613,18 +606,12 @@ export function RedactWorkspace({
         {renderStatus === 'ready' && (
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-              <span>
-                {pageBoxes.length === 0
-                  ? `0 redaction boxes on page ${page + 1}`
-                  : `${pageBoxes.length} redaction ${pageBoxes.length === 1 ? 'box' : 'boxes'} on page ${page + 1}`}
-              </span>
-              <span>
-                Drag on document to redact · Click box + Backspace to delete · ⌘Z / Ctrl+Z to undo
-              </span>
+              <span>{m.workspace.boxesOnPage(pageBoxes.length, page + 1)}</span>
+              <span>{m.workspace.interactionHints}</span>
             </div>
 
             {pageBoxes.length > 0 && (
-              <ul className="flex flex-wrap gap-1.5" aria-label="Redaction boxes on current page">
+              <ul className="flex flex-wrap gap-1.5" aria-label={m.workspace.boxesListAriaLabel}>
                 {pageBoxes.map((box, idx) => {
                   const selected = idx === selectedBoxIdx
                   return (
@@ -642,11 +629,11 @@ export function RedactWorkspace({
                         onClick={() => setSelectedBoxIdx(idx)}
                         className="cursor-pointer font-medium hover:text-ink"
                       >
-                        Box {idx + 1}
+                        {m.workspace.boxLabel(idx + 1)}
                       </button>
                       <button
                         type="button"
-                        aria-label={`Remove redaction box ${idx + 1}`}
+                        aria-label={m.workspace.removeBoxAriaLabel(idx + 1)}
                         onClick={() => removeBoxAt(idx)}
                         className="cursor-pointer rounded px-1 text-muted hover:bg-danger-subtle hover:text-danger"
                       >
@@ -671,16 +658,17 @@ export function RedactWorkspace({
                 onChange={(e) => onAnonymousFileNameChange(e.target.checked)}
                 className="h-3.5 w-3.5 rounded border-line-strong accent-ink"
               />
-              <span>Hide original filename (prevents leaking names/SSNs in filename)</span>
+              <span>{m.workspace.hideOriginalFilename}</span>
             </label>
             <span className="font-mono text-[11px] text-muted">
-              Saving as: <strong className="text-ink">{effectiveDownloadFileName}</strong>
+              {m.workspace.savingAs}{' '}
+              <strong className="text-ink">{effectiveDownloadFileName}</strong>
             </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="output-stem-input" className="text-ink-soft">
-              Custom name (optional):
+              {m.workspace.customNameLabel}
             </label>
             <div className="flex min-w-48 flex-1 items-center rounded-md border border-line bg-surface px-2.5 py-1 focus-within:ring-2 focus-within:ring-accent/50">
               <input
@@ -711,17 +699,17 @@ export function RedactWorkspace({
               {processing ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  <span>Scrubbing &amp; Verifying Bytes…</span>
+                  <span>{m.workspace.processingButton}</span>
                 </>
               ) : (
                 <>
                   <FileCheck2 className="h-4 w-4" aria-hidden="true" />
                   <span>
                     {totalBoxes > 0
-                      ? `Burn ${totalBoxes} ${totalBoxes === 1 ? 'Redaction' : 'Redactions'} & Verify`
+                      ? m.workspace.burnRedactionsButton(totalBoxes)
                       : effectiveFlatten
-                        ? 'Flatten Pages & Verify Clean Copy'
-                        : 'Scrub Metadata & Verify Clean Copy'}
+                        ? m.workspace.flattenButton
+                        : m.workspace.scrubButton}
                   </span>
                 </>
               )}
@@ -735,16 +723,14 @@ export function RedactWorkspace({
                   download={effectiveDownloadFileName}
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
-                  <span>Download Verified Copy</span>
+                  <span>{m.workspace.downloadVerifiedCopy}</span>
                 </a>
               </Button>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            {staleOutput && (
-              <Badge tone="warning">Settings changed — re-verify to unlock download</Badge>
-            )}
+            {staleOutput && <Badge tone="warning">{m.workspace.staleWarning}</Badge>}
             <Button
               type="button"
               variant="ghost"
@@ -754,7 +740,7 @@ export function RedactWorkspace({
               onClick={onResetFile}
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Start Over / New File</span>
+              <span>{m.workspace.resetButton}</span>
             </Button>
           </div>
         </div>

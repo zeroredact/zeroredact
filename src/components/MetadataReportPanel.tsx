@@ -20,46 +20,26 @@ import {
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
+import { formatByteSize, formatNumber, translateMetadataLabel } from '~/i18n'
+import { useI18n } from '~/i18n/context'
 import type {
   BeforeMetadataSummary,
   MetadataCategory,
+  PdfContentRisk,
   PrivacyDiffReport,
-  TextLayerStatus,
 } from '~/types/files'
 
-export function formatByteSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
-}
-
-const CATEGORY_META: Record<
-  MetadataCategory,
-  { label: string; Icon: React.ComponentType<{ className?: string }> }
-> = {
-  location: { label: 'Location / GPS', Icon: MapPin },
-  device: { label: 'Camera & Device', Icon: Camera },
-  author: { label: 'Author & Identity', Icon: User },
-  timestamps: { label: 'Timestamps', Icon: Clock },
-  document: { label: 'Document Info', Icon: FileText },
-  revisions: { label: 'Revision History', Icon: History },
-  annotations: { label: 'Links & Annotations', Icon: Link2 },
-  scripts: { label: 'Scripts & Actions', Icon: Code2 },
-  embedded: { label: 'Embedded Content', Icon: Layers },
-  other: { label: 'Container Metadata', Icon: FileCode2 },
-}
-
-function describeTextLayer(status: TextLayerStatus): string {
-  switch (status) {
-    case 'removed_flattened':
-      return 'Removed (all pages flattened to pixels)'
-    case 'preserved_unredacted':
-      return 'Preserved (vector text, 0 redaction boxes)'
-    case 'none_in_source':
-      return 'None in source PDF'
-    case 'not_applicable':
-      return 'N/A (raster image)'
-  }
+const CATEGORY_ICONS: Record<MetadataCategory, React.ComponentType<{ className?: string }>> = {
+  location: MapPin,
+  device: Camera,
+  author: User,
+  timestamps: Clock,
+  document: FileText,
+  revisions: History,
+  annotations: Link2,
+  scripts: Code2,
+  embedded: Layers,
+  other: FileCode2,
 }
 
 export interface MetadataReportPanelProps {
@@ -75,6 +55,7 @@ export function MetadataReportPanel({
   staleReport,
   effectiveFileName,
 }: MetadataReportPanelProps) {
+  const { locale, m } = useI18n()
   const [copied, setCopied] = useState(false)
 
   const sensitiveCount = before.fields.filter((f) => f.sensitive).length
@@ -91,6 +72,14 @@ export function MetadataReportPanel({
     }
   }
 
+  const renderRiskCopy = (risk: PdfContentRisk): { title: string; detail: string } => {
+    if (risk.code === 'cropped_pages') {
+      const pagesLabel = risk.pages && risk.pages.length > 0 ? risk.pages.join(', ') : '1'
+      return m.risks.cropped_pages(pagesLabel)
+    }
+    return m.risks[risk.code]()
+  }
+
   return (
     <div className="flex flex-col gap-5">
       {report && !staleReport && (
@@ -102,24 +91,23 @@ export function MetadataReportPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge tone="success">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Allowlist Byte Check: Verified Clean</span>
+                <span>{m.report.verifiedCleanBadge}</span>
               </Badge>
               <span className="text-xs font-medium text-success">
-                {report.removedFields.length} {report.removedFields.length === 1 ? 'item' : 'items'}{' '}
-                removed → {report.after.remainingMetadataCount} remaining
+                {m.report.itemsRemoved(
+                  report.removedFields.length,
+                  report.after.remainingMetadataCount,
+                )}
               </span>
             </div>
-            <CardTitle className="mt-1 text-base">Before vs. After Privacy Proof</CardTitle>
-            <CardDescription>
-              Output bytes passed both container allowlist inspection and metadata re-parsing before
-              download was enabled.
-            </CardDescription>
+            <CardTitle className="mt-1 text-base">{m.report.afterTitle}</CardTitle>
+            <CardDescription>{m.report.afterDesc}</CardDescription>
           </CardHeader>
 
           <CardContent className="flex flex-col gap-4">
             <dl className="grid grid-cols-2 gap-2.5 rounded-lg border border-line bg-subtle p-3.5 text-xs">
               <div>
-                <dt className="text-muted">Download Filename</dt>
+                <dt className="text-muted">{m.report.downloadFilenameLabel}</dt>
                 <dd
                   className="mt-0.5 truncate font-medium text-ink"
                   title={effectiveFileName ?? report.after.fileName}
@@ -128,36 +116,38 @@ export function MetadataReportPanel({
                 </dd>
               </div>
               <div>
-                <dt className="text-muted">Size Change</dt>
+                <dt className="text-muted">{m.report.sizeChangeLabel}</dt>
                 <dd className="mt-0.5 font-medium text-ink">
-                  {formatByteSize(report.before.byteLength)} →{' '}
-                  {formatByteSize(report.after.byteLength)}{' '}
+                  {formatByteSize(report.before.byteLength, locale)} →{' '}
+                  {formatByteSize(report.after.byteLength, locale)}{' '}
                   <span className="text-muted">
                     ({report.byteDelta >= 0 ? '+' : ''}
-                    {formatByteSize(Math.abs(report.byteDelta))})
+                    {formatByteSize(Math.abs(report.byteDelta), locale)})
                   </span>
                 </dd>
               </div>
               {report.after.revisionCount !== undefined && (
                 <div>
-                  <dt className="text-muted">PDF Revisions</dt>
+                  <dt className="text-muted">{m.report.pdfRevisionsLabel}</dt>
                   <dd className="mt-0.5 font-medium text-ink">
-                    {report.before.revisionCount ?? 1} → {report.after.revisionCount} (single clean
-                    xref)
+                    {m.report.revisionsTransition(
+                      report.before.revisionCount ?? 1,
+                      report.after.revisionCount,
+                    )}
                   </dd>
                 </div>
               )}
               <div className={report.after.revisionCount !== undefined ? '' : 'col-span-2'}>
-                <dt className="text-muted">Text &amp; Layer State</dt>
+                <dt className="text-muted">{m.report.textAndLayerLabel}</dt>
                 <dd className="mt-0.5 font-medium text-ink">
-                  {describeTextLayer(report.after.textLayerStatus)}
+                  {m.textLayer[report.after.textLayerStatus]}
                 </dd>
               </div>
             </dl>
 
             <div className="rounded-lg border border-line bg-subtle/60 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-ink-soft">Output SHA-256 Digest</span>
+                <span className="text-xs font-medium text-ink-soft">{m.report.sha256Label}</span>
                 <Button
                   type="button"
                   variant="ghost"
@@ -168,12 +158,12 @@ export function MetadataReportPanel({
                   {copied ? (
                     <>
                       <Check className="h-3 w-3 text-success" aria-hidden="true" />
-                      <span>Copied</span>
+                      <span>{m.report.copied}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="h-3 w-3" aria-hidden="true" />
-                      <span>Copy</span>
+                      <span>{m.report.copy}</span>
                     </>
                   )}
                 </Button>
@@ -189,7 +179,7 @@ export function MetadataReportPanel({
             {report.removedFields.length > 0 && (
               <div>
                 <p className="mb-2 text-xs font-medium text-ink-soft">
-                  Eliminated Metadata &amp; Hidden Structures ({report.removedFields.length})
+                  {m.report.eliminatedHeading(report.removedFields.length)}
                 </p>
                 <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-1 text-xs">
                   {report.removedFields.map((field) => (
@@ -199,12 +189,12 @@ export function MetadataReportPanel({
                     >
                       <div className="min-w-0 flex-1">
                         <span className="font-medium text-ink-soft line-through">
-                          {field.label}:
+                          {translateMetadataLabel(m, field)}:
                         </span>{' '}
                         <span className="truncate text-muted line-through">{field.value}</span>
                       </div>
                       <Badge tone="success" className="shrink-0 text-[10px]">
-                        Stripped
+                        {m.report.strippedBadge}
                       </Badge>
                     </li>
                   ))}
@@ -221,36 +211,31 @@ export function MetadataReportPanel({
             {before.fields.length > 0 || !before.rawInspection.ok ? (
               <Badge tone={sensitiveCount > 0 ? 'danger' : 'warning'}>
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  {before.fields.length} hidden {before.fields.length === 1 ? 'item' : 'items'}{' '}
-                  detected
-                </span>
+                <span>{m.report.hiddenItemsDetected(before.fields.length)}</span>
               </Badge>
             ) : (
               <Badge tone="success">
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>0 metadata tags detected</span>
+                <span>{m.report.zeroMetadataDetected}</span>
               </Badge>
             )}
 
             {sensitiveCount > 0 && (
               <span className="text-xs font-medium text-danger">
-                {sensitiveCount} high-sensitivity PII / tracking{' '}
-                {sensitiveCount === 1 ? 'tag' : 'tags'}
+                {m.report.sensitiveTagsCount(sensitiveCount)}
               </span>
             )}
           </div>
 
-          <CardTitle className="mt-1 text-base">
-            Original File Metadata (&ldquo;Before&rdquo;)
-          </CardTitle>
+          <CardTitle className="mt-1 text-base">{m.report.beforeTitle}</CardTitle>
           <CardDescription>
-            Byte-level scan of <span className="font-medium text-ink">{before.fileName}</span> (
-            {formatByteSize(before.byteLength)}
+            {m.report.beforeScanPrefix}{' '}
+            <span className="font-medium text-ink">{before.fileName}</span> (
+            {formatByteSize(before.byteLength, locale)}
             {before.imageDimensions
-              ? ` · ${before.imageDimensions.width} × ${before.imageDimensions.height} px`
+              ? ` · ${formatNumber(before.imageDimensions.width, locale)} × ${formatNumber(before.imageDimensions.height, locale)} px`
               : ''}
-            {isPdf ? ` · ${before.pageCount} ${before.pageCount === 1 ? 'page' : 'pages'}` : ''}).
+            {isPdf ? ` · ${m.header.pagesCount(before.pageCount)}` : ''}).
           </CardDescription>
         </CardHeader>
 
@@ -258,18 +243,19 @@ export function MetadataReportPanel({
           {isPdf && (
             <div className="flex flex-wrap gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-xs text-ink-soft">
               <span>
-                Revisions: <strong className="text-ink">{before.revisionCount ?? 1}</strong>
+                {m.report.revisionsLabel}{' '}
+                <strong className="text-ink">{before.revisionCount ?? 1}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                Embedded JPEGs w/ EXIF:{' '}
+                {m.report.embeddedJpegsLabel}{' '}
                 <strong className="text-ink">{before.dirtyEmbeddedJpegCount ?? 0}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                Text Layer:{' '}
+                {m.report.textLayerLabel}{' '}
                 <strong className="text-ink">
-                  {before.hasTextLayer ? 'Present (selectable)' : 'None detected'}
+                  {before.hasTextLayer ? m.report.textLayerPresent : m.report.textLayerNone}
                 </strong>
               </span>
             </div>
@@ -282,14 +268,17 @@ export function MetadataReportPanel({
             >
               <div className="flex items-center gap-1.5 font-semibold text-ink">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-                <span>Hidden PDF Content Hazards Detected — Flatten Pages Recommended</span>
+                <span>{m.report.hazardsBannerTitle}</span>
               </div>
-              <ul className="space-y-1.5 pl-5 list-disc text-ink-soft">
-                {pdfRisks.map((risk) => (
-                  <li key={risk.code}>
-                    <strong className="text-ink">{risk.title}:</strong> {risk.detail}
-                  </li>
-                ))}
+              <ul className="list-disc space-y-1.5 pl-5 text-ink-soft">
+                {pdfRisks.map((risk) => {
+                  const localized = renderRiskCopy(risk)
+                  return (
+                    <li key={risk.code}>
+                      <strong className="text-ink">{localized.title}:</strong> {localized.detail}
+                    </li>
+                  )
+                })}
               </ul>
             </div>
           )}
@@ -297,31 +286,28 @@ export function MetadataReportPanel({
           {before.fields.length === 0 ? (
             <div className="rounded-lg border border-line bg-subtle/60 p-4 text-xs text-ink-soft">
               {before.rawInspection.ok ? (
-                <p>
-                  No EXIF, GPS, XMP, author tags, or hidden revisions were found in this file. You
-                  can still flatten pages or draw pixel-burned redaction boxes.
-                </p>
+                <p>{m.report.cleanInputNote}</p>
               ) : (
-                <p>
-                  Non-allowlisted container segment detected ({before.rawInspection.detail}).
-                  Scrubbing will strip it completely.
-                </p>
+                <p>{m.report.nonAllowlistedSegment(before.rawInspection.detail)}</p>
               )}
             </div>
           ) : (
             <ul className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
               {before.fields.map((field) => {
-                const meta = CATEGORY_META[field.category]
-                const Icon = meta.Icon
+                const Icon = CATEGORY_ICONS[field.category]
+                const categoryTitle = m.categories[field.category]
                 return (
                   <li
                     key={field.id}
                     className="rounded-lg border border-line bg-subtle/40 p-3 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5 font-medium text-ink">
+                      <div
+                        className="flex items-center gap-1.5 font-medium text-ink"
+                        title={categoryTitle}
+                      >
                         <Icon className="h-3.5 w-3.5 shrink-0 text-ink-soft" aria-hidden="true" />
-                        <span>{field.label}</span>
+                        <span>{translateMetadataLabel(m, field)}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         {field.source && (
@@ -331,7 +317,7 @@ export function MetadataReportPanel({
                         )}
                         {field.sensitive && (
                           <Badge tone="danger" className="px-2 py-0 text-[10px]">
-                            Sensitive
+                            {m.report.sensitiveBadge}
                           </Badge>
                         )}
                       </div>

@@ -196,6 +196,7 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
         code: 'cropped_pages',
         title: 'Non-destructive page crop detected',
         detail: `Page ${croppedPageNumbers.join(', ')} defines a CropBox/TrimBox different from MediaBox. Content outside the visible crop stays inside the PDF unless flattened to pixels.`,
+        pages: croppedPageNumbers,
       })
     }
 

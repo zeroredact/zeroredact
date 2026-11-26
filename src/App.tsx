@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, EyeOff, FileCheck, Lock, RotateCcw } from 'lucide-react'
 import { DropZone } from '~/components/DropZone'
-import { MetadataReportPanel, formatByteSize } from '~/components/MetadataReportPanel'
+import { MetadataReportPanel } from '~/components/MetadataReportPanel'
 import { RedactWorkspace } from '~/components/RedactWorkspace'
 import { ZeroUploadBadge } from '~/components/ZeroUploadBadge'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
+import { LOCALE_LABELS, formatByteSize, formatNumber, type Locale, type Messages } from '~/i18n'
+import { useI18n } from '~/i18n/context'
 import {
   buildOutputFileName,
   countBoxes,
@@ -22,10 +24,13 @@ import {
   FREE_MAX_PDF_PAGES,
   MAX_FILE_BYTES,
   MAX_FILE_MB,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_PIXELS,
   isImageMime,
   type BeforeMetadataSummary,
   type OutputMime,
   type PrivacyDiffReport,
+  type ProcessFileErrorReason,
   type ProcessFileOutput,
   type ProcessingMode,
   type Redactions,
@@ -41,15 +46,72 @@ interface LoadedDocument {
   before: BeforeMetadataSummary
 }
 
+type UiError =
+  | {
+      kind: 'process'
+      reason: ProcessFileErrorReason
+      meta?: { pageCount?: number; width?: number; height?: number; fileSize?: number }
+    }
+  | { kind: 'multi_file'; count: number }
+  | { kind: 'simple'; key: 'samplePhotoFailed' | 'samplePdfFailed' | 'unexpectedProcessError' }
+
+function renderUiError(err: UiError, m: Messages, locale: Locale): string {
+  if (err.kind === 'multi_file') return m.errors.multiFileDrop(err.count)
+  if (err.kind === 'simple') return m.errors[err.key]
+
+  switch (err.reason) {
+    case 'empty_file':
+      return m.errors.empty_file
+    case 'file_too_large':
+      return m.errors.file_too_large(
+        formatByteSize(err.meta?.fileSize ?? MAX_FILE_BYTES + 1, locale),
+        MAX_FILE_MB,
+      )
+    case 'image_too_large': {
+      const w = err.meta?.width
+      const h = err.meta?.height
+      if (w && h) {
+        const mp = ((w * h) / 1_000_000).toFixed(1)
+        return m.errors.image_too_large(
+          formatNumber(w, locale),
+          formatNumber(h, locale),
+          mp,
+          MAX_IMAGE_PIXELS / 1_000_000,
+          formatNumber(MAX_IMAGE_DIMENSION, locale),
+        )
+      }
+      return m.errors.image_decode_failed
+    }
+    case 'unsupported_mime':
+      return m.errors.unsupported_mime
+    case 'pdf_encrypted':
+      return m.errors.pdf_encrypted
+    case 'pdf_too_many_pages':
+      return m.errors.pdf_too_many_pages(
+        err.meta?.pageCount ?? FREE_MAX_PDF_PAGES + 1,
+        FREE_MAX_PDF_PAGES,
+      )
+    case 'pdf_hidden_layers':
+      return m.errors.pdf_hidden_layers
+    case 'pdf_unreadable':
+      return m.errors.pdf_unreadable
+    case 'image_decode_failed':
+      return m.errors.image_decode_failed
+    case 'verification_failed':
+      return m.errors.verification_failed
+  }
+}
+
 function looksEncryptedPdf(bytes: Uint8Array): boolean {
   const text = new TextDecoder('latin1').decode(bytes)
   return /(?:trailer|<<)[\s\S]{0,4096}\/Encrypt\s+\d+\s+\d+\s+R/.test(text)
 }
 
 export function App() {
+  const { availableLocales, locale, m, setLocale } = useI18n()
   const [busyLoading, setBusyLoading] = useState(false)
   const [processing, setProcessing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [uiError, setUiError] = useState<UiError | null>(null)
 
   const [doc, setDoc] = useState<LoadedDocument | null>(null)
   const [redactions, setRedactions] = useState<Redactions>({})
@@ -65,6 +127,10 @@ export function App() {
   // Keep refs to active byte buffers so reset/replace can zero sensitive plaintext in JS heap.
   const docBytesRef = useRef<Uint8Array | null>(null)
   const outBytesRef = useRef<Uint8Array | null>(null)
+
+  useEffect(() => {
+    document.title = m.common.appTitle
+  }, [m.common.appTitle])
 
   useEffect(() => {
     docBytesRef.current = doc?.bytes ?? null
@@ -110,23 +176,25 @@ export function App() {
     setProcessedOutput(null)
     setPrivacyReport(null)
     setStaleOutput(false)
-    setError(null)
+    setUiError(null)
   }, [clearOutputUrl, zeroActiveBuffers])
 
   const loadSingleFile = useCallback(
     async (file: File) => {
       setBusyLoading(true)
-      setError(null)
+      setUiError(null)
 
       try {
         if (file.size === 0) {
-          setError('This file is empty (0 bytes). Choose a non-empty PDF, JPEG, PNG, or WebP file.')
+          setUiError({ kind: 'process', reason: 'empty_file' })
           return
         }
         if (file.size > MAX_FILE_BYTES) {
-          setError(
-            `This file is ${formatByteSize(file.size)}, which exceeds the ${MAX_FILE_MB} MB Free-tier limit.`,
-          )
+          setUiError({
+            kind: 'process',
+            reason: 'file_too_large',
+            meta: { fileSize: file.size },
+          })
           return
         }
 
@@ -135,7 +203,11 @@ export function App() {
         const validated = validateInputBytes(bytes)
         if (!validated.ok) {
           bytes.fill(0)
-          setError(validated.message)
+          setUiError({
+            kind: 'process',
+            reason: validated.reason,
+            meta: validated.meta,
+          })
           return
         }
         const { mime } = validated
@@ -144,9 +216,7 @@ export function App() {
         if (mime === 'application/pdf') {
           if (looksEncryptedPdf(bytes)) {
             bytes.fill(0)
-            setError(
-              'Encrypted or password-protected PDFs cannot be scrubbed. Unlock the PDF locally first, then try again.',
-            )
+            setUiError({ kind: 'process', reason: 'pdf_encrypted' })
             return
           }
 
@@ -158,11 +228,9 @@ export function App() {
             bytes.fill(0)
             const msg = err instanceof Error ? err.message.toLowerCase() : ''
             if (msg.includes('password') || msg.includes('encrypt')) {
-              setError(
-                'Encrypted or password-protected PDFs cannot be scrubbed. Unlock the PDF locally first, then try again.',
-              )
+              setUiError({ kind: 'process', reason: 'pdf_encrypted' })
             } else {
-              setError('This PDF could not be read. It may be corrupted or truncated.')
+              setUiError({ kind: 'process', reason: 'pdf_unreadable' })
             }
             return
           } finally {
@@ -171,9 +239,11 @@ export function App() {
 
           if (pageCount > FREE_MAX_PDF_PAGES) {
             bytes.fill(0)
-            setError(
-              `This PDF has ${pageCount} pages. The Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages.`,
-            )
+            setUiError({
+              kind: 'process',
+              reason: 'pdf_too_many_pages',
+              meta: { pageCount },
+            })
             return
           }
         }
@@ -215,9 +285,7 @@ export function App() {
   const handleFilesSelected = useCallback(
     (files: File[]) => {
       if (files.length > 1) {
-        setError(
-          `You dropped ${files.length} files. The Free version processes 1 file at a time — please select a single photo or PDF.`,
-        )
+        setUiError({ kind: 'multi_file', count: files.length })
         return
       }
       const first = files[0]
@@ -279,7 +347,7 @@ export function App() {
   const handleScrubAndVerify = useCallback(async () => {
     if (!doc) return
     setProcessing(true)
-    setError(null)
+    setUiError(null)
     try {
       const result = await processFile(doc.file, {
         redactions,
@@ -289,7 +357,11 @@ export function App() {
         outputStem: customOutputStem.trim() ? customOutputStem : undefined,
       })
       if (!result.ok) {
-        setError(result.message)
+        setUiError({
+          kind: 'process',
+          reason: result.reason,
+          meta: result.meta,
+        })
         return
       }
 
@@ -304,11 +376,13 @@ export function App() {
       setPrivacyReport(report)
       setStaleOutput(false)
     } catch {
-      setError('An unexpected error occurred while scrubbing and verifying this file.')
+      setUiError({ kind: 'simple', key: 'unexpectedProcessError' })
     } finally {
       setProcessing(false)
     }
   }, [anonymousFileName, customOutputStem, doc, flattenPdf, redactions, requiresFlatten])
+
+  const errorMessage = uiError ? renderUiError(uiError, m, locale) : null
 
   return (
     <div className="min-h-screen bg-canvas text-ink">
@@ -334,18 +408,35 @@ export function App() {
             </svg>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-base font-semibold tracking-tight text-ink">ZeroRedact</span>
+                <span className="text-base font-semibold tracking-tight text-ink">
+                  {m.common.brandName}
+                </span>
                 <Badge tone="neutral" className="text-[11px]">
-                  Free Edition
+                  {m.common.freeEdition}
                 </Badge>
               </div>
-              <p className="hidden text-xs text-muted sm:block">
-                Local PDF &amp; photo metadata scrubber, page flattener, and pixel-burned redactor
-              </p>
+              <p className="hidden text-xs text-muted sm:block">{m.header.tagline}</p>
             </div>
           </div>
 
-          <ZeroUploadBadge />
+          <div className="flex flex-wrap items-center gap-2">
+            <ZeroUploadBadge />
+            {availableLocales.length > 1 && (
+              <select
+                data-testid="locale-select"
+                aria-label={m.common.languageLabel}
+                value={locale}
+                onChange={(e) => setLocale(e.target.value as Locale)}
+                className="h-8 rounded-lg border border-line-strong bg-surface px-2.5 text-xs font-medium text-ink shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              >
+                {availableLocales.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {LOCALE_LABELS[loc]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
       </header>
 
@@ -354,18 +445,16 @@ export function App() {
           <div className="mx-auto max-w-3xl">
             <div className="mb-6 text-center">
               <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-                Strip hidden metadata &amp; burn redactions locally
+                {m.landing.heroTitle}
               </h1>
               <p className="mx-auto mt-2 max-w-2xl text-sm text-ink-soft">
-                Cloud PDF tools upload your documents to remote servers, and black rectangles drawn
-                in desktop preview apps often leave selectable text underneath. ZeroRedact inspects,
-                flattens, and byte-verifies your file inside your browser tab.
+                {m.landing.heroSubtitle}
               </p>
             </div>
 
             <DropZone
               busy={busyLoading}
-              error={error}
+              error={errorMessage}
               onFilesSelected={handleFilesSelected}
               onLoadSamplePhoto={() => {
                 void (async () => {
@@ -374,7 +463,7 @@ export function App() {
                     const sample = await createSampleDirtyPhoto()
                     await loadSingleFile(sample)
                   } catch {
-                    setError('Could not generate sample photo.')
+                    setUiError({ kind: 'simple', key: 'samplePhotoFailed' })
                     setBusyLoading(false)
                   }
                 })()
@@ -386,46 +475,48 @@ export function App() {
                     const sample = await createSampleDirtyPdf()
                     await loadSingleFile(sample)
                   } catch {
-                    setError('Could not generate sample PDF.')
+                    setUiError({ kind: 'simple', key: 'samplePdfFailed' })
                     setBusyLoading(false)
                   }
                 })()
               }}
             />
 
-            <section aria-label="Privacy guarantees" className="mt-6 grid gap-3 sm:grid-cols-3">
+            <section
+              aria-label={m.landing.guaranteesAriaLabel}
+              className="mt-6 grid gap-3 sm:grid-cols-3"
+            >
               <div className="rounded-xl border border-line bg-surface p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <Lock className="h-4 w-4 text-success" aria-hidden="true" />
-                  <span>HTTP CSP + Minimal Codebase</span>
+                  <span>{m.landing.cards.cspTitle}</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
-                  HTTP <code className="font-mono text-ink">connect-src &apos;none&apos;</code>{' '}
-                  locks down <code className="font-mono text-ink">fetch</code>, XHR, and WebSockets
-                  in both the page and PDF worker, backed by a small, auditable local dependency
-                  tree with zero WebRTC or external links.
+                  {m.landing.cards.cspBodyBeforeCode}
+                  <code className="font-mono text-ink">{m.landing.cards.cspCode}</code>
+                  {m.landing.cards.cspBodyMiddleCode}
+                  <code className="font-mono text-ink">{m.landing.cards.cspFetchCode}</code>
+                  {m.landing.cards.cspBodyAfterCode}
                 </p>
               </div>
 
               <div className="rounded-xl border border-line bg-surface p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <EyeOff className="h-4 w-4 text-accent-ink" aria-hidden="true" />
-                  <span>Pixel-Burned &amp; Flattened</span>
+                  <span>{m.landing.cards.pixelTitle}</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
-                  Flatten or redact PDFs into image-only documents to eliminate hidden layers,
-                  cropped-out margins, OCR text, and text under pre-existing rectangles.
+                  {m.landing.cards.pixelBody}
                 </p>
               </div>
 
               <div className="rounded-xl border border-line bg-surface p-4">
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <FileCheck className="h-4 w-4 text-ink" aria-hidden="true" />
-                  <span>Byte-Allowlist Verified</span>
+                  <span>{m.landing.cards.byteTitle}</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-ink-soft">
-                  Every output JPEG and PDF — including embedded JPEG streams — is re-parsed and
-                  checked against a strict binary allowlist before download unlocks.
+                  {m.landing.cards.byteBody}
                 </p>
               </div>
             </section>
@@ -438,12 +529,12 @@ export function App() {
                 <Badge tone="neutral">{doc.mime}</Badge>
                 <h1 className="truncate text-sm font-semibold text-ink">{doc.file.name}</h1>
                 <span className="text-xs text-muted">
-                  {formatByteSize(doc.bytes.byteLength)} ·{' '}
+                  {formatByteSize(doc.bytes.byteLength, locale)} ·{' '}
                   {doc.mime === 'application/pdf'
-                    ? `${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'}`
+                    ? m.header.pagesCount(doc.pageCount)
                     : doc.before.imageDimensions
-                      ? `${doc.before.imageDimensions.width} × ${doc.before.imageDimensions.height} px`
-                      : 'Single photo'}
+                      ? `${formatNumber(doc.before.imageDimensions.width, locale)} × ${formatNumber(doc.before.imageDimensions.height, locale)} px`
+                      : m.header.singlePhoto}
                 </span>
               </div>
 
@@ -455,11 +546,11 @@ export function App() {
                 onClick={resetAll}
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Load Another File</span>
+                <span>{m.header.loadAnotherFile}</span>
               </Button>
             </div>
 
-            {error && (
+            {errorMessage && (
               <div
                 role="alert"
                 data-testid="error-banner"
@@ -467,8 +558,8 @@ export function App() {
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                 <div className="flex-1">
-                  <p className="font-medium">Processing stopped</p>
-                  <p className="mt-0.5 text-xs text-danger/90">{error}</p>
+                  <p className="font-medium">{m.workspace.processingStopped}</p>
+                  <p className="mt-0.5 text-xs text-danger/90">{errorMessage}</p>
                 </div>
               </div>
             )}

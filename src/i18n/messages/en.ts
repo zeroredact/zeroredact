@@ -1,0 +1,325 @@
+import type { MetadataCategory, PdfContentRiskCode, TextLayerStatus } from '~/types/files'
+
+/**
+ * Canonical English translation dictionary for ZeroRedact.
+ *
+ * Keep every UI string and small pure formatter function here so `Messages` (`src/i18n/types.ts`)
+ * automatically enforces complete key and parameter parity across all future locales at compile time.
+ */
+export const en = {
+  common: {
+    brandName: 'ZeroRedact',
+    freeEdition: 'Free Edition',
+    appTitle: 'ZeroRedact — Local PDF & Photo Redactor',
+    languageLabel: 'Language',
+  },
+  header: {
+    tagline: 'Local PDF & photo metadata scrubber, page flattener, and pixel-burned redactor',
+    badgeText: "100% Local · connect-src 'none' · Works Offline",
+    statusOffline: 'Airplane / Offline Active',
+    statusCacheReady: 'Offline Cache Ready',
+    statusLocalTab: 'Local Browser Tab',
+    verifyButton: 'Verify Zero-Upload',
+    loadAnotherFile: 'Load Another File',
+    singlePhoto: 'Single photo',
+    pagesCount: (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`,
+  },
+  landing: {
+    heroTitle: 'Strip hidden metadata & burn redactions locally',
+    heroSubtitle:
+      'Cloud PDF tools upload your documents to remote servers, and black rectangles drawn in desktop preview apps often leave selectable text underneath. ZeroRedact inspects, flattens, and byte-verifies your file inside your browser tab.',
+    guaranteesAriaLabel: 'Privacy guarantees',
+    cards: {
+      cspTitle: 'HTTP CSP + Minimal Codebase',
+      cspBodyBeforeCode: 'HTTP ',
+      cspCode: "connect-src 'none'",
+      cspBodyMiddleCode: ' locks down ',
+      cspFetchCode: 'fetch',
+      cspBodyAfterCode:
+        ', XHR, and WebSockets in both the page and PDF worker, backed by a small, auditable local dependency tree with zero WebRTC or external links.',
+      pixelTitle: 'Pixel-Burned & Flattened',
+      pixelBody:
+        'Flatten or redact PDFs into image-only documents to eliminate hidden layers, cropped-out margins, OCR text, and text under pre-existing rectangles.',
+      byteTitle: 'Byte-Allowlist Verified',
+      byteBody:
+        'Every output JPEG and PDF — including embedded JPEG streams — is re-parsed and checked against a strict binary allowlist before download unlocks.',
+    },
+  },
+  dropzone: {
+    unableToLoad: 'Unable to load file',
+    ariaLabel: 'Drop a single photo or PDF here, or press Enter to browse files',
+    inspecting: 'Inspecting file locally…',
+    prompt: 'Drop a photo or PDF here, or click to browse',
+    subtitle:
+      'Processed 100% inside your browser tab. Nothing is uploaded or stored on any server.',
+    singleFileBadge: '1 file at a time',
+    pdfLimitBadge: (pages: number) => `PDF up to ${pages} pages`,
+    imageLimitBadge: (mb: number) => `JPEG, PNG, WebP up to ${mb} MB`,
+    testInstantlyLabel: 'Test instantly:',
+    testInstantlyDesc:
+      'Load a synthetic file with planted GPS, camera EXIF, and hidden PDF metadata.',
+    samplePhotoBtn: 'Try Sample Photo (GPS + EXIF)',
+    samplePdfBtn: 'Try Sample PDF (2-Page Statement)',
+  },
+  workspace: {
+    strategyGroupAriaLabel: 'PDF processing strategy',
+    flattenCardTitle: 'Flatten Pages to Pixels (Safer)',
+    flattenCardDesc:
+      'Rasterizes all pages into flat images. Destroys hidden layers, cropped margins, OCR text, and text under existing black boxes.',
+    scrubOnlyCardTitle: 'Metadata Scrub Only (Keep Vector Text)',
+    scrubOnlyCardUnavailable:
+      'Unavailable: PDF has optional content layers (/OCProperties) that require flattening.',
+    scrubOnlyCardDesc:
+      'Strips metadata & embedded JPEG EXIF while keeping crisp text. Keeps text under prior shapes & crops.',
+    modePixelRedactTitle: (boxes: number) =>
+      `Mode: Pixel-Burned Redaction (${boxes} ${boxes === 1 ? 'box' : 'boxes'})`,
+    modePixelRedactBody: 'Regions redacted by you are burned into solid black pixels.',
+    modePixelRedactPdfDetail:
+      'Every PDF page will be flattened into an image-only PDF with 0 selectable text or font layers remaining.',
+    modePixelRedactImageDetail:
+      'Original pixels under each box are permanently replaced before JPEG encoding.',
+    modeFlattenTitle: 'Mode: Flatten Pages to Pixels (0 boxes)',
+    modeFlattenBody:
+      'Every PDF page will be rasterized into a clean image-only PDF with 0 selectable text, 0 hidden layers, and 0 off-crop content. Drag on the preview to add black redaction boxes if needed.',
+    modeScrubOnlyTitle: 'Mode: Metadata Scrub Only (0 boxes)',
+    modeScrubOnlyImageBody:
+      'Strips container metadata. Drag anywhere on the preview to draw pixel-burned black boxes.',
+    modeScrubOnlyPdfBody:
+      'Strips container metadata and embedded JPEG EXIF while keeping selectable vector PDF text.',
+    modeScrubOnlyPdfCaution:
+      'Note: Text under pre-existing rectangles, cropped margins, and OCR text stay selectable unless you choose Flatten Pages or draw a redaction box.',
+    prevPage: 'Prev',
+    prevPageAriaLabel: 'Previous page',
+    nextPage: 'Next',
+    nextPageAriaLabel: 'Next page',
+    pageOf: (current: number, total: number) => `Page ${current} of ${total}`,
+    pageButton: (pageNumber: number) => `Page ${pageNumber}`,
+    zoomAriaLabel: 'Zoom level',
+    zoomFit: 'Fit',
+    undo: 'Undo',
+    clearPage: 'Clear Page',
+    clearAll: 'Clear All',
+    renderingPreview: 'Rendering local preview…',
+    renderError: 'Preview could not be rendered for this file.',
+    canvasAriaLabel: (fileName: string, pageNumber: number, pageCount: number) =>
+      `Redaction canvas for ${fileName}, page ${pageNumber} of ${pageCount}. Drag to draw a solid black redaction box.`,
+    boxesOnPage: (count: number, pageNumber: number) =>
+      `${count} redaction ${count === 1 ? 'box' : 'boxes'} on page ${pageNumber}`,
+    interactionHints:
+      'Drag on document to redact · Click box + Backspace to delete · ⌘Z / Ctrl+Z to undo',
+    boxesListAriaLabel: 'Redaction boxes on current page',
+    boxLabel: (index: number) => `Box ${index}`,
+    removeBoxAriaLabel: (index: number) => `Remove redaction box ${index}`,
+    hideOriginalFilename: 'Hide original filename (prevents leaking names/SSNs in filename)',
+    savingAs: 'Saving as:',
+    customNameLabel: 'Custom name (optional):',
+    processingButton: 'Scrubbing & Verifying Bytes…',
+    burnRedactionsButton: (boxes: number) =>
+      `Burn ${boxes} ${boxes === 1 ? 'Redaction' : 'Redactions'} & Verify`,
+    flattenButton: 'Flatten Pages & Verify Clean Copy',
+    scrubButton: 'Scrub Metadata & Verify Clean Copy',
+    downloadVerifiedCopy: 'Download Verified Copy',
+    staleWarning: 'Settings changed — re-verify to unlock download',
+    resetButton: 'Start Over / New File',
+    processingStopped: 'Processing stopped',
+  },
+  report: {
+    verifiedCleanBadge: 'Allowlist Byte Check: Verified Clean',
+    itemsRemoved: (removed: number, remaining: number) =>
+      `${removed} ${removed === 1 ? 'item' : 'items'} removed → ${remaining} remaining`,
+    afterTitle: 'Before vs. After Privacy Proof',
+    afterDesc:
+      'Output bytes passed both container allowlist inspection and metadata re-parsing before download was enabled.',
+    downloadFilenameLabel: 'Download Filename',
+    sizeChangeLabel: 'Size Change',
+    pdfRevisionsLabel: 'PDF Revisions',
+    revisionsTransition: (beforeCount: number, afterCount: number) =>
+      `${beforeCount} → ${afterCount} (single clean xref)`,
+    textAndLayerLabel: 'Text & Layer State',
+    sha256Label: 'Output SHA-256 Digest',
+    copy: 'Copy',
+    copied: 'Copied',
+    eliminatedHeading: (count: number) => `Eliminated Metadata & Hidden Structures (${count})`,
+    strippedBadge: 'Stripped',
+    hiddenItemsDetected: (count: number) =>
+      `${count} hidden ${count === 1 ? 'item' : 'items'} detected`,
+    zeroMetadataDetected: '0 metadata tags detected',
+    sensitiveTagsCount: (count: number) =>
+      `${count} high-sensitivity PII / tracking ${count === 1 ? 'tag' : 'tags'}`,
+    beforeTitle: 'Original File Metadata ("Before")',
+    beforeScanPrefix: 'Byte-level scan of',
+    revisionsLabel: 'Revisions:',
+    embeddedJpegsLabel: 'Embedded JPEGs w/ EXIF:',
+    textLayerLabel: 'Text Layer:',
+    textLayerPresent: 'Present (selectable)',
+    textLayerNone: 'None detected',
+    hazardsBannerTitle: 'Hidden PDF Content Hazards Detected — Flatten Pages Recommended',
+    cleanInputNote:
+      'No EXIF, GPS, XMP, author tags, or hidden revisions were found in this file. You can still flatten pages or draw pixel-burned redaction boxes.',
+    nonAllowlistedSegment: (detail: string) =>
+      `Non-allowlisted container segment detected (${detail}). Scrubbing will strip it completely.`,
+    sensitiveBadge: 'Sensitive',
+  },
+  modal: {
+    eyebrow: 'Verifiable Local Processing',
+    title: 'How to Verify Zero-Upload & Security Boundaries',
+    closeAriaLabel: 'Close verification dialog',
+    intro:
+      'ZeroRedact has no backend server, upload endpoints, or analytics. All PDF and image bytes are parsed and rebuilt locally inside your browser tab.',
+    step1Title: '1. Inspect HTTP Headers & Network Traffic in DevTools',
+    step1BeforeKbd: 'Open DevTools (',
+    step1Or: ' or ',
+    step1BeforeNetwork: ') → ',
+    step1NetworkLabel: 'Network',
+    step1BeforeWorker: '. Verify that both the HTML document and ',
+    step1BeforeHeader: ' are served with an HTTP ',
+    step1BeforeCspValue: ' header containing ',
+    step1AfterCspValue: ' (a ',
+    step1MetaNote:
+      ' tag alone does not govern dedicated Web Workers). Clear the log and process a file: you will see ',
+    step1ZeroRequests: '0 requests',
+    step1End: '.',
+    step2Title: '2. Disconnect Wi-Fi / Turn On Airplane Mode',
+    step2BeforeOffline:
+      'Once the offline cache is ready, turn off Wi-Fi or set DevTools Network to ',
+    step2OfflineBold: 'Offline',
+    step2AfterOffline: '. Reloading, scrubbing, flattening, and redacting work entirely offline.',
+    limitsTitle: 'What Browser CSP Covers — and What It Cannot',
+    limitsPrefix: 'HTTP ',
+    limitsMid1: ' blocks ',
+    limitsAnd: ', and ',
+    limitsMid2:
+      ' in both the page and the PDF worker. Browser CSP cannot block WebRTC STUN UDP probes or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable dependency set with zero ',
+    limitsSuffix: ' usage and zero external links.',
+    appWorkerCspHeading: 'App & Worker HTTP CSP (/*)',
+    swCspHeading: 'Service Worker HTTP CSP (/sw.js only)',
+    done: 'Done',
+  },
+  errors: {
+    empty_file: 'This file is empty (0 bytes). Choose a non-empty PDF, JPEG, PNG, or WebP file.',
+    file_too_large: (sizeFormatted: string, maxMb: number) =>
+      `This file is ${sizeFormatted}, which exceeds the ${maxMb} MB Free-tier limit.`,
+    image_too_large: (
+      widthFormatted: string,
+      heightFormatted: string,
+      megapixels: string,
+      maxMp: number,
+      maxDimFormatted: string,
+    ) =>
+      `Image dimensions (${widthFormatted} × ${heightFormatted} px, ${megapixels} MP) exceed the ${maxMp} MP / ${maxDimFormatted} px memory limit.`,
+    unsupported_mime:
+      'Unsupported file format. ZeroRedact accepts PDF, JPEG, PNG, and WebP files (verified by magic bytes).',
+    pdf_encrypted:
+      'Encrypted or password-protected PDFs cannot be scrubbed. Unlock the PDF locally first, then try again.',
+    pdf_too_many_pages: (pageCount: number, maxPages: number) =>
+      `This PDF has ${pageCount} pages. The Free version supports PDFs up to ${maxPages} pages.`,
+    pdf_hidden_layers:
+      'This PDF contains optional content layers (/OCProperties). Stripping metadata alone would make switched-off layers visible — use Flatten Pages mode instead.',
+    pdf_unreadable: 'This PDF could not be read. It may be corrupted or truncated.',
+    image_decode_failed:
+      'Could not decode this image in your browser. Choose a standard JPEG, PNG, or WebP file.',
+    verification_failed: 'Output verification failed strict allowlist checks. Download blocked.',
+    multiFileDrop: (count: number) =>
+      `You dropped ${count} files. The Free version processes 1 file at a time — please select a single photo or PDF.`,
+    samplePhotoFailed: 'Could not generate sample photo.',
+    samplePdfFailed: 'Could not generate sample PDF.',
+    unexpectedProcessError: 'An unexpected error occurred while scrubbing and verifying this file.',
+  },
+  risks: {
+    optional_content_layers: () => ({
+      title: 'Switched-off / toggleable PDF layers (/OCProperties) detected',
+      detail:
+        'Stripping layer metadata without flattening causes PDF viewers to display content inside switched-off layers. Flatten Pages mode is required.',
+    }),
+    cropped_pages: (pagesLabel: string) => ({
+      title: 'Non-destructive page crop detected',
+      detail: `Page ${pagesLabel} defines a CropBox/TrimBox different from MediaBox. Content outside the visible crop stays inside the PDF unless flattened to pixels.`,
+    }),
+    invisible_text_layer: () => ({
+      title: 'Invisible text layer (OCR / 3 Tr) detected',
+      detail:
+        'Hidden searchable text exists underneath page graphics and remains copyable unless pages are flattened to pixels.',
+    }),
+    masked_or_alternate_images: () => ({
+      title: 'Masked or alternate embedded images detected',
+      detail:
+        'Images using /SMask, /Mask, or /Alternates may retain cropped or unmasked source pixels unless pages are flattened.',
+    }),
+  } satisfies Record<PdfContentRiskCode, (...args: never[]) => { title: string; detail: string }>,
+  categories: {
+    location: 'Location / GPS',
+    device: 'Camera & Device',
+    author: 'Author & Identity',
+    timestamps: 'Timestamps',
+    document: 'Document Info',
+    revisions: 'Revision History',
+    annotations: 'Links & Annotations',
+    scripts: 'Scripts & Actions',
+    embedded: 'Embedded Content',
+    other: 'Container Metadata',
+  } satisfies Record<MetadataCategory, string>,
+  textLayer: {
+    removed_flattened: 'Removed (all pages flattened to pixels)',
+    preserved_unredacted: 'Preserved (vector text, 0 redaction boxes)',
+    none_in_source: 'None in source PDF',
+    not_applicable: 'N/A (raster image)',
+  } satisfies Record<TextLayerStatus, string>,
+  metadataLabels: {
+    'exif.gps': 'GPS Coordinates',
+    'exif.GPSDateStamp': 'GPS Date',
+    'exif.Make': 'Camera Make',
+    'exif.Model': 'Camera Model',
+    'exif.LensMake': 'Lens Make',
+    'exif.LensModel': 'Lens Model',
+    'exif.BodySerialNumber': 'Camera Serial Number',
+    'exif.HostComputer': 'Host Computer',
+    'exif.Artist': 'Artist / Author',
+    'exif.Copyright': 'Copyright',
+    'exif.CameraOwnerName': 'Camera Owner',
+    'exif.Software': 'Software',
+    'exif.ImageDescription': 'Image Description',
+    'exif.DateTime': 'Modify Date',
+    'exif.DateTimeOriginal': 'Date Taken',
+    'exif.DateTimeDigitized': 'Date Digitized',
+    'exif.UserComment': 'EXIF User Comment',
+    'exif.thumbnail': 'Embedded EXIF Thumbnail',
+    'exif.raw': 'EXIF Metadata Segment',
+    'exif.present': 'EXIF Metadata Segment',
+    'xmp.creator': 'XMP Creator',
+    'xmp.creatorTool': 'XMP Creator Tool',
+    'xmp.packet': 'XMP Metadata Packet',
+    'iptc.byline': 'IPTC Author / By-line',
+    'iptc.copyright': 'IPTC Copyright',
+    'iptc.caption': 'IPTC Caption',
+    'iptc.block': 'IPTC / Photoshop Metadata',
+    'jpeg.com': 'JPEG Comment',
+    'jpeg.trailing': 'Trailing Bytes After EOI',
+    'png.tIME': 'Last Modified (tIME)',
+    'png.animation': 'Animated PNG Frames (APNG)',
+    'png.trailing': 'Trailing Bytes After IEND',
+    'webp.animation': 'Animated WebP Frames',
+    'webp.trailing': 'Trailing Bytes After RIFF',
+    'pdf.revisions': 'Incremental Revisions',
+    'pdf.info.Author': 'Author',
+    'pdf.info.Title': 'Title',
+    'pdf.info.Subject': 'Subject',
+    'pdf.info.Keywords': 'Keywords',
+    'pdf.info.Creator': 'Creator Application',
+    'pdf.info.Producer': 'PDF Producer',
+    'pdf.info.CreationDate': 'Creation Date',
+    'pdf.info.ModDate': 'Modification Date',
+    'pdf.ocproperties': 'Optional Content Layers (/OCProperties)',
+    'pdf.alternates': 'Alternate Image Streams (/Alternates)',
+    'pdf.geopdf': 'Geospatial Coordinates (/VP / /Measure)',
+    'pdf.opi': 'Prepress File Path (/OPI)',
+    'pdf.structTree': 'Tagged Structure Tree (/StructTreeRoot)',
+    'pdf.uri': 'External Link (/URI)',
+    'pdf.annots': 'Page Annotations (/Annots)',
+    'pdf.script': 'Embedded Action / Script',
+    'pdf.acroform': 'Interactive Form (/AcroForm)',
+    'pdf.attachment': 'Embedded File Attachment',
+    'pdf.embeddedFiles': 'Embedded Files (/EmbeddedFiles)',
+    'pdf.lastModified': 'Page Last Modified',
+    'pdf.pieceInfo': 'Application Private Data (/PieceInfo)',
+  } as Record<string, string>,
+}

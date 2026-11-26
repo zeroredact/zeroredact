@@ -24,6 +24,15 @@ Client-side PDF and photo metadata scrubber, page flattener, and pixel-burned re
 - **Up to 5 pages** per PDF
 - **Up to 25 MiB** compressed input size (`<= 50 MP` / `12,000 px` per image side)
 
+## Adding a Locale
+
+ZeroRedact uses a zero-dependency, compile-time-typed translation layer under `src/i18n/` (`connect-src 'none'` and offline-PWA safe, zero extra npm packages):
+
+1. Copy `src/i18n/messages/en.ts` to `src/i18n/messages/<locale>.ts` and type it with `satisfies Messages` (from `src/i18n/types.ts`). TypeScript will reject any missing keys or mismatched formatter parameters.
+2. Add the locale code to `SUPPORTED_LOCALES`, `LOCALE_LABELS`, `LOCALE_DIR` (`'ltr'` or `'rtl'`), and `DICTIONARIES` in `src/i18n/index.ts`. Once more than one locale is registered, the language switcher automatically appears in the header.
+
+_(Note: `public/fonts/inter-latin-wght.woff2` covers Latin scripts; non-Latin locales automatically fall back to system UI fonts unless additional self-hosted font subsets are bundled.)_
+
 ## Development
 
 ```bash
