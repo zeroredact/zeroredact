@@ -318,6 +318,8 @@ export function RedactWorkspace({
   }, [zoom])
 
   const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Fingers scroll and pinch natively (with momentum), so only mouse and pen are panned here.
+    if (e.pointerType === 'touch') return
     const middleButton = e.button === 1
     if (!middleButton && !(e.button === 0 && panMode)) return
     e.preventDefault()
@@ -566,7 +568,7 @@ export function RedactWorkspace({
                     title={id === 'draw' ? m.workspace.toolDrawTitle : m.workspace.toolMoveTitle}
                     onClick={() => setTool(id)}
                     className={cn(
-                      'inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                      'pointer-coarse:min-h-11 pointer-coarse:min-w-11 inline-flex cursor-pointer items-center justify-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
                       active
                         ? 'bg-surface text-ink shadow-xs ring-1 ring-line'
                         : 'text-ink-soft hover:text-ink',
@@ -633,7 +635,7 @@ export function RedactWorkspace({
                   aria-pressed={zoom === level}
                   onClick={() => changeZoom(level)}
                   className={cn(
-                    'cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                    'pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors',
                     zoom === level
                       ? 'bg-surface text-ink shadow-xs ring-1 ring-line'
                       : 'text-ink-soft hover:text-ink',
@@ -702,7 +704,7 @@ export function RedactWorkspace({
                     setSelectedBoxIdx(null)
                   }}
                   className={cn(
-                    'inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                    'pointer-coarse:min-h-11 pointer-coarse:min-w-11 inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
                     active
                       ? 'border-ink bg-ink text-surface'
                       : 'border-line bg-surface text-ink-soft hover:bg-subtle',
@@ -773,13 +775,15 @@ export function RedactWorkspace({
               data-testid="redact-canvas"
               aria-label={m.workspace.canvasAriaLabel(file.name, page + 1, pageCount)}
               className={cn(
-                'block h-auto touch-none rounded-sm border border-line-strong bg-white select-none',
+                'block h-auto rounded-sm border border-line-strong bg-white select-none',
+                panMode ? 'touch-auto' : 'touch-pinch-zoom',
                 panning ? 'cursor-grabbing' : panMode ? 'cursor-grab' : 'cursor-crosshair',
                 zoom === 'fit' ? 'max-w-full' : 'w-full',
               )}
               onPointerDown={(e) => {
                 // Move mode and non-primary buttons bubble to the viewport instead of drawing.
-                if (e.button !== 0 || panMode || processing || renderStatus !== 'ready') return
+                if (!e.isPrimary || e.button !== 0 || panMode) return
+                if (processing || renderStatus !== 'ready') return
                 e.currentTarget.setPointerCapture(e.pointerId)
                 const start = readPoint(e)
                 setDrag({ start, current: start, origin: { x: e.clientX, y: e.clientY } })
@@ -825,7 +829,7 @@ export function RedactWorkspace({
                       top: `${(handleBox.y + (corner.startsWith('s') ? handleBox.h : 0)) * 100}%`,
                     }}
                     className={cn(
-                      'pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center',
+                      'pointer-events-auto absolute flex h-6 w-6 pointer-coarse:h-10 pointer-coarse:w-10 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center',
                       corner === 'nw' || corner === 'se'
                         ? 'cursor-nwse-resize'
                         : 'cursor-nesw-resize',
@@ -847,7 +851,12 @@ export function RedactWorkspace({
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span>{m.workspace.boxesOnPage(pageBoxes.length, page + 1)}</span>
-              <span>{m.workspace.interactionHints}</span>
+              <span data-testid="pointer-hints" className="pointer-coarse:hidden">
+                {m.workspace.interactionHints}
+              </span>
+              <span data-testid="touch-hints" className="hidden pointer-coarse:inline">
+                {m.workspace.touchHints}
+              </span>
             </div>
 
             {pageBoxes.length > 0 && (
@@ -867,7 +876,7 @@ export function RedactWorkspace({
                       <button
                         type="button"
                         onClick={() => setSelectedBoxIdx(idx)}
-                        className="cursor-pointer font-medium hover:text-ink"
+                        className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer font-medium hover:text-ink"
                       >
                         {m.workspace.boxLabel(idx + 1)}
                       </button>
@@ -875,7 +884,7 @@ export function RedactWorkspace({
                         type="button"
                         aria-label={m.workspace.removeBoxAriaLabel(idx + 1)}
                         onClick={() => removeBoxAt(idx)}
-                        className="cursor-pointer rounded px-1 text-muted hover:bg-danger-subtle hover:text-danger"
+                        className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer rounded px-1 text-muted hover:bg-danger-subtle hover:text-danger"
                       >
                         ×
                       </button>

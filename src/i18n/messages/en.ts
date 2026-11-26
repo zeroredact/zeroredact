@@ -117,6 +117,8 @@ export const en = {
       `${count} redaction ${count === 1 ? 'box' : 'boxes'} on page ${pageNumber}`,
     interactionHints:
       'Drag to redact · Move tool (M), Space-drag or middle-drag to pan · Click a box to resize by its corners or press Backspace to delete · ⌘Z / Ctrl+Z to undo',
+    touchHints:
+      'Drag with one finger to redact · Pick Move to scroll or pinch-zoom · Tap a box to resize it by its corners · Use × to delete',
     boxesListAriaLabel: 'Redaction boxes on current page',
     boxLabel: (index: number) => `Box ${index}`,
     removeBoxAriaLabel: (index: number) => `Remove redaction box ${index}`,

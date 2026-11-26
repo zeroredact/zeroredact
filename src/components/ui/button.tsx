@@ -15,8 +15,8 @@ const buttonVariants = cva(
         ghost: 'text-ink-soft hover:bg-subtle hover:text-ink',
       },
       size: {
-        default: 'h-10 px-4 py-2',
-        sm: 'h-8 px-3 text-xs',
+        default: 'h-10 px-4 py-2 pointer-coarse:h-11',
+        sm: 'h-8 px-3 text-xs pointer-coarse:h-11 pointer-coarse:min-w-11',
         lg: 'h-11 px-6',
       },
     },

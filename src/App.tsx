@@ -559,7 +559,7 @@ export function App() {
             )}
 
             <div className="grid items-start gap-6 lg:grid-cols-12">
-              <div className="lg:col-span-7">
+              <div className="min-w-0 lg:col-span-7">
                 <RedactWorkspace
                   key={doc.loadId}
                   file={doc.file}
@@ -586,7 +586,7 @@ export function App() {
                 />
               </div>
 
-              <div className="lg:col-span-5">
+              <div className="min-w-0 lg:col-span-5">
                 <MetadataReportPanel
                   before={doc.before}
                   report={privacyReport}
