@@ -273,7 +273,7 @@ export function RedactWorkspace({
   const zoomWidthStyle =
     zoom === 'fit' || !canvasAspect
       ? { maxWidth: '100%' }
-      : { width: `${Math.round((canvasAspect.width * zoom) / 100)}px`, maxWidth: 'none' }
+      : { width: `${Math.round((canvasAspect.width * zoom) / 100)}px` }
 
   const outputExt = isPdf ? '.pdf' : '.jpg'
 
@@ -435,6 +435,8 @@ export function RedactWorkspace({
                 <button
                   key={String(level)}
                   type="button"
+                  data-testid={`zoom-${level}-btn`}
+                  aria-pressed={zoom === level}
                   onClick={() => setZoom(level)}
                   className={cn(
                     'cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors',
@@ -550,11 +552,14 @@ export function RedactWorkspace({
 
         <div
           className={cn(
-            'flex max-h-[540px] justify-center overflow-auto rounded-xl border border-line bg-subtle p-4',
+            'flex max-h-[540px] overflow-auto rounded-xl border border-line bg-subtle p-4',
             renderStatus !== 'ready' && 'hidden',
           )}
         >
-          <div className="relative inline-block self-start shadow-card" style={zoomWidthStyle}>
+          <div
+            className={cn('relative mx-auto self-start shadow-card', zoom !== 'fit' && 'shrink-0')}
+            style={zoomWidthStyle}
+          >
             <canvas
               ref={canvasRef}
               data-testid="redact-canvas"

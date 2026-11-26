@@ -269,8 +269,42 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     await expect(beforePanel).toContainText('37.7749')
     await expect(beforePanel).toContainText('iPhone 16 Pro')
 
+    // Verify zoom controls physically scale the canvas and allow left-aligned horizontal scrolling
+    const sampleCanvas = page.getByTestId('redact-canvas')
+    await expect(sampleCanvas).toBeVisible()
+    const fitBox = await sampleCanvas.boundingBox()
+    expect(fitBox).not.toBeNull()
+
+    await page.getByTestId('zoom-150-btn').click()
+    const zoom150Box = await sampleCanvas.boundingBox()
+    expect(zoom150Box).not.toBeNull()
+    expect(zoom150Box!.width).toBeGreaterThan(fitBox!.width)
+
+    await page.getByTestId('zoom-200-btn').click()
+    const zoom200Box = await sampleCanvas.boundingBox()
+    expect(zoom200Box).not.toBeNull()
+    expect(zoom200Box!.width).toBeGreaterThan(zoom150Box!.width)
+
+    const scrollState = await sampleCanvas.evaluate((el) => {
+      const scroller = el.parentElement?.parentElement
+      return scroller
+        ? {
+            scrollWidth: scroller.scrollWidth,
+            clientWidth: scroller.clientWidth,
+            scrollLeft: scroller.scrollLeft,
+          }
+        : null
+    })
+    expect(scrollState).not.toBeNull()
+    expect(scrollState!.scrollWidth).toBeGreaterThan(scrollState!.clientWidth)
+    expect(scrollState!.scrollLeft).toBe(0)
+
+    await page.getByTestId('zoom-fit-btn').click()
+    const resetFitBox = await sampleCanvas.boundingBox()
+    expect(resetFitBox).not.toBeNull()
+    expect(resetFitBox!.width).toBeCloseTo(fitBox!.width, 1)
+
     if (SCREENSHOT_DIR) {
-      const sampleCanvas = page.getByTestId('redact-canvas')
       await drawRedactionBox(page, sampleCanvas, [0.06, 0.36], [0.68, 0.49])
       await drawRedactionBox(page, sampleCanvas, [0.06, 0.52], [0.58, 0.63])
       await expect(page.getByTestId('processing-mode-banner')).toContainText('2 boxes')
