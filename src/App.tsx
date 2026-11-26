@@ -39,7 +39,7 @@ interface LoadedDocument {
 
 function looksEncryptedPdf(bytes: Uint8Array): boolean {
   const text = new TextDecoder('latin1').decode(bytes)
-  return /\/Encrypt\b/.test(text)
+  return /(?:trailer|<<)[\s\S]{0,4096}\/Encrypt\s+\d+\s+\d+\s+R/.test(text)
 }
 
 export function App() {

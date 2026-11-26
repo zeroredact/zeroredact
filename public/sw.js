@@ -49,11 +49,16 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     (async () => {
       const cache = await caches.open(CACHE_NAME)
-      const cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' })
+      const cached = await cache.match(request, {
+        ignoreSearch: request.mode === 'navigate',
+        ignoreVary: true,
+      })
       if (cached) return cached
 
       if (request.mode === 'navigate') {
-        const indexFallback = (await cache.match('/index.html')) || (await cache.match('/'))
+        const indexFallback =
+          (await cache.match('/index.html', { ignoreVary: true })) ||
+          (await cache.match('/', { ignoreVary: true }))
         if (indexFallback && !self.navigator.onLine) return indexFallback
       }
 
@@ -65,7 +70,9 @@ self.addEventListener('fetch', (event) => {
         return response
       } catch (err) {
         if (request.mode === 'navigate') {
-          const fallback = (await cache.match('/index.html')) || (await cache.match('/'))
+          const fallback =
+            (await cache.match('/index.html', { ignoreVary: true })) ||
+            (await cache.match('/', { ignoreVary: true }))
           if (fallback) return fallback
         }
         throw err

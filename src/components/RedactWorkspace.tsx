@@ -95,6 +95,7 @@ export function RedactWorkspace({
   // Open file handle once on mount (App keys RedactWorkspace per loaded file).
   useEffect(() => {
     let cancelled = false
+    const initialCanvasEl = canvasRef.current
 
     void (async () => {
       try {
@@ -129,6 +130,11 @@ export function RedactWorkspace({
       const bmp = bitmapRef.current
       bitmapRef.current = null
       if (bmp) bmp.close()
+
+      if (initialCanvasEl) {
+        initialCanvasEl.width = 0
+        initialCanvasEl.height = 0
+      }
     }
   }, [bytes, file, isPdf])
 
