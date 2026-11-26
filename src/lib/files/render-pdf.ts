@@ -1,0 +1,258 @@
+import { FREE_MAX_PDF_PAGES, type Redactions } from '~/types/files'
+import { loadPdfLib, loadPdfjs } from './browser-libs'
+import { buildImagePdf, type ImagePage } from './image-pdf'
+import { hasPdfTextLayer, inspectPdf } from './inspect-pdf'
+import { boxToPixels } from './redact'
+import { PdfProcessError, isEncryptedPdfError } from './scrub-pdf'
+
+// PDF rendering for preview + pixel-burned redaction (`redactPdf`).
+// Page indices across `PdfHandle.renderPage` and `Redactions` are strictly 0-based (`0 .. pageCount - 1`).
+
+/** Longest rendered pixel dimension per page during final PDF redaction (~200 dpi on Letter/A4). */
+const FINAL_MAX_SIDE = 2200
+const JPEG_QUALITY = 0.85
+
+export type PdfHandle = {
+  pageCount: number
+  /** Renders a **0-based** page (`0 .. pageCount - 1`) onto `targetCanvas` (or a new `<canvas>`). */
+  renderPage(
+    index: number,
+    maxSide: number,
+    targetCanvas?: HTMLCanvasElement,
+  ): Promise<{ width: number; height: number; canvas: HTMLCanvasElement }>
+  destroy(): Promise<void>
+}
+
+type RenderedPageInternal = {
+  width: number
+  height: number
+  widthPt: number
+  heightPt: number
+  canvas: HTMLCanvasElement
+}
+
+type InternalPdfHandle = PdfHandle & {
+  renderPageWithPoints(
+    index: number,
+    maxSide: number,
+    targetCanvas?: HTMLCanvasElement,
+  ): Promise<RenderedPageInternal>
+}
+
+async function openPdfInternal(bytes: Uint8Array): Promise<InternalPdfHandle> {
+  const pdfjs = await loadPdfjs()
+  // Hand pdf.js a defensive copy (`bytes.slice()`) because its worker transfers/detaches the ArrayBuffer.
+  const task = pdfjs.getDocument({ data: bytes.slice() })
+  let pdf: Awaited<typeof task.promise>
+  try {
+    pdf = await task.promise
+  } catch (error) {
+    await task.destroy().catch(() => undefined)
+    if (isEncryptedPdfError(error)) {
+      throw new PdfProcessError(
+        'pdf_encrypted',
+        'This PDF is password-protected or encrypted. Remove the password first and try again.',
+      )
+    }
+    throw new PdfProcessError(
+      'pdf_unreadable',
+      'Could not open this PDF for rendering. The file may be damaged or unsupported.',
+    )
+  }
+
+  // Serialize renders on one document handle so rapid Next/Previous page clicks never draw
+  // concurrently onto the same `<canvas>`.
+  let queue: Promise<unknown> = Promise.resolve()
+
+  const render = async (
+    index: number,
+    maxSide: number,
+    targetCanvas?: HTMLCanvasElement,
+  ): Promise<RenderedPageInternal> => {
+    if (index < 0 || index >= pdf.numPages) {
+      throw new RangeError(`Page index ${index} out of range (0..${pdf.numPages - 1})`)
+    }
+    const page = await pdf.getPage(index + 1)
+    try {
+      const natural = page.getViewport({ scale: 1 })
+      const viewport = page.getViewport({
+        scale: maxSide / Math.max(natural.width, natural.height),
+      })
+      const canvas = targetCanvas ?? document.createElement('canvas')
+      const width = Math.max(1, Math.round(viewport.width))
+      const height = Math.max(1, Math.round(viewport.height))
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('2D canvas context is unavailable.')
+      context.fillStyle = '#fff'
+      context.fillRect(0, 0, width, height)
+      await page.render({ canvas, canvasContext: context, viewport }).promise
+      return {
+        canvas,
+        width,
+        height,
+        widthPt: natural.width,
+        heightPt: natural.height,
+      }
+    } finally {
+      page.cleanup()
+    }
+  }
+
+  const renderPageWithPoints: InternalPdfHandle['renderPageWithPoints'] = (
+    index,
+    maxSide,
+    targetCanvas,
+  ) => {
+    const run = queue.then(() => render(index, maxSide, targetCanvas))
+    queue = run.catch(() => undefined)
+    return run
+  }
+
+  return {
+    pageCount: pdf.numPages,
+    renderPageWithPoints,
+    async renderPage(index, maxSide, targetCanvas) {
+      const { width, height, canvas } = await renderPageWithPoints(index, maxSide, targetCanvas)
+      return { width, height, canvas }
+    },
+    async destroy() {
+      await task.destroy()
+    },
+  }
+}
+
+export async function openPdf(bytes: Uint8Array): Promise<PdfHandle> {
+  const handle = await openPdfInternal(bytes)
+  return {
+    pageCount: handle.pageCount,
+    renderPage: handle.renderPage,
+    destroy: handle.destroy,
+  }
+}
+
+const canvasToJpeg = async (canvas: HTMLCanvasElement): Promise<Uint8Array<ArrayBuffer>> => {
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/jpeg', JPEG_QUALITY),
+  )
+  if (!blob || blob.type !== 'image/jpeg') {
+    throw new Error('Failed to encode rasterized PDF page as JPEG.')
+  }
+  return new Uint8Array(await blob.arrayBuffer())
+}
+
+export type RedactPdfOutput = {
+  bytes: Uint8Array<ArrayBuffer>
+  pageCount: number
+}
+
+/**
+ * Enforces the 5-page Free limit up front (before canvas rasterization), draws every page onto a
+ * `<canvas>`, burns solid `#000` boxes into pixels, zeroes Safari canvas memory after each page,
+ * rebuilds an image-only PDF, and verifies zero metadata + zero remaining font/text layers.
+ */
+export async function redactPdf(
+  bytes: Uint8Array,
+  redactions: Redactions,
+): Promise<RedactPdfOutput> {
+  // Pre-flight structural check with pdf-lib so encrypted, unreadable, and >5-page PDFs are
+  // rejected deterministically BEFORE spawning pdf.js or allocating any canvas pixels.
+  const { PDFDocument } = await loadPdfLib()
+  let preflightPageCount: number
+  try {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false })
+    if (doc.isEncrypted) {
+      throw new PdfProcessError(
+        'pdf_encrypted',
+        'This PDF is password-protected or encrypted. Remove the password first and try again.',
+      )
+    }
+    preflightPageCount = doc.getPageCount()
+  } catch (error) {
+    if (error instanceof PdfProcessError) throw error
+    if (isEncryptedPdfError(error)) {
+      throw new PdfProcessError(
+        'pdf_encrypted',
+        'This PDF is password-protected or encrypted. Remove the password first and try again.',
+      )
+    }
+    throw new PdfProcessError(
+      'pdf_unreadable',
+      'Could not read this PDF. The file may be corrupted or use an unsupported structure.',
+    )
+  }
+
+  if (preflightPageCount === 0) {
+    throw new PdfProcessError('pdf_unreadable', 'This PDF contains no pages.')
+  }
+  if (preflightPageCount > FREE_MAX_PDF_PAGES) {
+    throw new PdfProcessError(
+      'pdf_too_many_pages',
+      `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${preflightPageCount} pages).`,
+      preflightPageCount,
+    )
+  }
+
+  if (typeof document === 'undefined') {
+    throw new PdfProcessError(
+      'pdf_unreadable',
+      'Browser canvas rendering is required to burn pixel redactions into PDF pages.',
+    )
+  }
+
+  const pdf = await openPdfInternal(bytes)
+  try {
+    if (pdf.pageCount > FREE_MAX_PDF_PAGES) {
+      throw new PdfProcessError(
+        'pdf_too_many_pages',
+        `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${pdf.pageCount} pages).`,
+        pdf.pageCount,
+      )
+    }
+
+    const pages: ImagePage[] = []
+    for (let index = 0; index < pdf.pageCount; index++) {
+      const { canvas, width, height, widthPt, heightPt } = await pdf.renderPageWithPoints(
+        index,
+        FINAL_MAX_SIDE,
+      )
+      try {
+        const context = canvas.getContext('2d')
+        if (!context) throw new Error('2D canvas context is unavailable.')
+        context.fillStyle = '#000'
+        for (const box of redactions[index] ?? []) {
+          const r = boxToPixels(box, width, height)
+          context.fillRect(r.x, r.y, r.w, r.h)
+        }
+        pages.push({ jpeg: await canvasToJpeg(canvas), widthPt, heightPt })
+      } finally {
+        // Immediately release Safari / iOS WebKit canvas pixel memory before moving to next page.
+        canvas.width = 0
+        canvas.height = 0
+      }
+    }
+
+    const outBytes = await buildImagePdf(pages)
+    const check = inspectPdf(outBytes)
+    if (!check.ok) {
+      throw new PdfProcessError(
+        'verification_failed',
+        `Redacted PDF failed byte-level verification (${check.detail}).`,
+      )
+    }
+    if (hasPdfTextLayer(outBytes)) {
+      throw new PdfProcessError(
+        'verification_failed',
+        'Redacted PDF still contained font/text layer entries.',
+      )
+    }
+
+    return { bytes: outBytes, pageCount: pdf.pageCount }
+  } catch (error) {
+    if (error instanceof PdfProcessError) throw error
+    throw new PdfProcessError('pdf_unreadable', 'Could not rasterize and redact this PDF.')
+  } finally {
+    await pdf.destroy().catch(() => undefined)
+  }
+}

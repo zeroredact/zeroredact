@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { inspectImage } from './inspect-image'
+import { stripJpegMetadata } from './strip-jpeg'
+import { buildJpeg } from './test-fixtures'
+
+describe('stripJpegMetadata', () => {
+  it('removes Exif (with GPS), XMP, IPTC, comments, and trailing bytes so inspectImage passes', () => {
+    const dirty = buildJpeg({
+      exif: true,
+      xmp: true,
+      iptc: true,
+      comment: true,
+      trailing: [1, 2, 3],
+    })
+    expect(inspectImage(dirty, 'image/jpeg').ok).toBe(false)
+    const clean = stripJpegMetadata(dirty)!
+    expect(clean).not.toBeNull()
+    expect(inspectImage(clean, 'image/jpeg')).toEqual({ ok: true })
+    expect(Buffer.from(clean).includes('Exif')).toBe(false)
+  })
+
+  it('preserves entropy-coded scan data and ICC color profiles byte-for-byte', () => {
+    const clean = buildJpeg({ icc: true })
+    const stripped = stripJpegMetadata(clean)!
+    expect(Buffer.from(stripped).equals(Buffer.from(clean))).toBe(true)
+
+    const dirty = buildJpeg({ exif: true, icc: true })
+    const result = stripJpegMetadata(dirty)!
+    expect(Buffer.from(result).equals(Buffer.from(clean))).toBe(true)
+  })
+
+  it('returns null on malformed or scanless JPEGs', () => {
+    expect(stripJpegMetadata(new Uint8Array([1, 2, 3]))).toBeNull()
+    const jpeg = buildJpeg()
+    expect(stripJpegMetadata(jpeg.subarray(0, jpeg.length - 2))).toBeNull()
+    expect(stripJpegMetadata(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]))).toBeNull()
+  })
+})
