@@ -187,11 +187,11 @@ export function MetadataReportPanel({
                       key={field.id}
                       className="flex items-center justify-between gap-2 rounded-md border border-line bg-subtle/50 px-2.5 py-1.5"
                     >
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0 flex-1 break-words">
                         <span className="font-medium text-ink-soft line-through">
                           {translateMetadataLabel(m, field)}:
                         </span>{' '}
-                        <span className="truncate text-muted line-through">{field.value}</span>
+                        <span className="text-muted line-through">{field.value}</span>
                       </div>
                       <Badge tone="success" className="shrink-0 text-[10px]">
                         {m.report.strippedBadge}

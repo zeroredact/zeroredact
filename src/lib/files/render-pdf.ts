@@ -4,6 +4,7 @@ import { buildImagePdf, type ImagePage } from './image-pdf'
 import { hasPdfTextLayer, inspectPdf } from './inspect-pdf'
 import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact'
 import { PdfProcessError, isEncryptedPdfError } from './scrub-pdf'
+import { stripJpegMetadata } from './strip-jpeg'
 
 // PDF rendering for preview, pixel-burned redaction (`redactPdf`), and zero-box page flattening.
 // Page indices across `PdfHandle.renderPage` and `Redactions` are strictly 0-based (`0 .. pageCount - 1`).
@@ -158,7 +159,10 @@ const canvasToJpeg = async (canvas: HTMLCanvasElement): Promise<Uint8Array<Array
   if (!blob || blob.type !== 'image/jpeg') {
     throw new Error('Failed to encode rasterized PDF page as JPEG.')
   }
-  return new Uint8Array(await blob.arrayBuffer())
+  // WebKit's encoder adds Exif and Photoshop/IPTC segments that must not reach the rebuilt PDF.
+  const jpeg = stripJpegMetadata(new Uint8Array(await blob.arrayBuffer()))
+  if (!jpeg) throw new Error('Failed to encode rasterized PDF page as JPEG.')
+  return jpeg
 }
 
 export type RedactPdfOutput = {

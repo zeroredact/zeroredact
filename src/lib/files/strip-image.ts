@@ -1,5 +1,6 @@
 import { MAX_IMAGE_SIDE, type Box } from '~/types/files'
 import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact'
+import { stripJpegMetadata } from './strip-jpeg'
 
 // Browser-only canvas re-encoder for photos.
 // Decodes with `imageOrientation: 'from-image'` so EXIF rotation is applied to pixels before all
@@ -60,8 +61,10 @@ export async function stripImage(
       throw new Error('Browser failed to encode clean JPEG output.')
     }
 
-    const bytes = new Uint8Array(await blob.arrayBuffer())
-    return { bytes, blob, width, height }
+    // WebKit's encoder adds its own Exif and Photoshop/IPTC segments, so strip them losslessly.
+    const bytes = stripJpegMetadata(new Uint8Array(await blob.arrayBuffer()))
+    if (!bytes) throw new Error('Browser failed to encode clean JPEG output.')
+    return { bytes, blob: new Blob([bytes], { type: 'image/jpeg' }), width, height }
   } finally {
     bitmap.close()
     // Release Safari / iOS WebKit backing store immediately instead of waiting on GC.

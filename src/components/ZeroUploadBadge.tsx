@@ -1,15 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Lock,
-  Plane,
-  ShieldCheck,
-  Wifi,
-  WifiOff,
-  X,
-} from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Plane, ShieldCheck, WifiOff, X } from 'lucide-react'
 import { Button } from '~/components/ui/button'
 import { useI18n } from '~/i18n/context'
 import {
@@ -51,45 +42,37 @@ export function ZeroUploadBadge() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  const offlineLabel = !online
+  // Only claim offline support once it's true; otherwise show no status at all.
+  const status = !online
     ? m.header.statusOffline
     : swStatus === 'ready'
       ? m.header.statusCacheReady
-      : m.header.statusLocalTab
+      : null
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2">
-        <div
-          data-testid="zero-upload-badge"
-          className="inline-flex items-center gap-2 rounded-full border border-line-strong bg-surface px-3 py-1 text-xs font-medium text-ink shadow-xs"
-        >
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
-          <span>{m.header.badgeText}</span>
-          <span className="hidden h-3 w-px bg-line sm:inline-block" aria-hidden="true" />
-          <span className="hidden items-center gap-1 text-ink-soft sm:inline-flex">
+      <button
+        type="button"
+        data-testid="zero-upload-badge"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+        className="inline-flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-xs transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:outline-none"
+      >
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+        <span>{m.header.badgeText}</span>
+        <span className="text-ink-soft underline underline-offset-2">{m.header.verifyButton}</span>
+        {status && (
+          <span className="inline-flex items-center gap-1 border-l border-line pl-2 text-ink-soft">
             {online ? (
-              <Wifi className="h-3 w-3 text-success" aria-hidden="true" />
+              <CheckCircle2 className="h-3 w-3 text-success" aria-hidden="true" />
             ) : (
               <WifiOff className="h-3 w-3 text-accent-ink" aria-hidden="true" />
             )}
-            <span>{offlineLabel}</span>
+            <span>{status}</span>
           </span>
-        </div>
-
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="verify-zero-upload-btn"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          onClick={() => setOpen(true)}
-        >
-          <Lock className="h-3.5 w-3.5 text-ink-soft" aria-hidden="true" />
-          <span>{m.header.verifyButton}</span>
-        </Button>
-      </div>
+        )}
+      </button>
 
       {open &&
         typeof document !== 'undefined' &&

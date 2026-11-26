@@ -91,7 +91,7 @@ function serializeIfd(
 
 /**
  * Builds a complete big-endian (`MM`) APP1 Exif payload with:
- * - Make: `"Apple"`, Model: `"iPhone 16 Pro"`, Software: `"iOS 19.2"`, Artist: `"Alex Rivera"`
+ * - Make: `"Apple"`, Model: `"iPhone 16 Pro"`, Software: `"iOS 19.2"`, Artist: `"Jane Sample"`
  * - DateTime / DateTimeOriginal: `"2026:11:14 09:42:18"`
  * - GPS: `37.7749° N, 122.4194° W` (`37° 46' 29.64" N`, `122° 25' 9.84" W`)
  */
@@ -127,7 +127,7 @@ export function buildSampleExifPayload(): number[] {
       asciiEntry(0x0110, 'iPhone 16 Pro'),
       asciiEntry(0x0131, 'iOS 19.2'),
       asciiEntry(0x0132, '2026:11:14 09:42:18'),
-      asciiEntry(0x013b, 'Alex Rivera'),
+      asciiEntry(0x013b, 'Jane Sample'),
       longEntry(0x8769, 0),
       longEntry(0x8825, 0),
     ],
@@ -145,7 +145,7 @@ export function buildSampleExifPayload(): number[] {
       asciiEntry(0x0110, 'iPhone 16 Pro'),
       asciiEntry(0x0131, 'iOS 19.2'),
       asciiEntry(0x0132, '2026:11:14 09:42:18'),
-      asciiEntry(0x013b, 'Alex Rivera'),
+      asciiEntry(0x013b, 'Jane Sample'),
       longEntry(0x8769, exifSubOffset),
       longEntry(0x8825, gpsOffset),
     ],
@@ -232,11 +232,19 @@ async function renderSampleReceiptJpeg(): Promise<Uint8Array<ArrayBuffer>> {
     ctx.fillText('PATIENT & BILLING IDENTIFIERS (DRAG OVER TO REDACT)', 104, 184)
 
     ctx.fillStyle = '#1c1917'
-    ctx.font = '17px ui-monospace, monospace'
-    ctx.fillText('Patient Name:   Alex Rivera', 104, 218)
-    ctx.fillText('Member ID:      HMC-4829-9910-77', 104, 248)
-    ctx.fillText('Home Address:   742 Evergreen Ter, Apt 4B, SF, CA 94102', 104, 278)
-    ctx.fillText('Payment Card:   VISA  •••• •••• •••• 4821  (Auth 904112)', 104, 308)
+    ctx.font = '16px ui-monospace, monospace'
+    const identifiers: Array<[string, string]> = [
+      ['Patient Name:', 'Jane Sample'],
+      ['Member ID:', 'FAKE-0000-1234'],
+      ['Home Address:', '123 Fake Street, Sampletown, ZZ 00000'],
+      ['Payment Card:', 'VISA •••• 0000 (Auth 000000)'],
+    ]
+    identifiers.forEach(([label, value], idx) => {
+      const y = 218 + idx * 30
+      ctx.fillText(label, 104, y)
+      // maxWidth keeps text inside the box even when the fallback monospace font is wider.
+      ctx.fillText(value, 244, y, 372)
+    })
 
     // Line items
     ctx.fillStyle = '#57534e'
@@ -299,7 +307,7 @@ function injectSampleJpegMetadata(cleanJpeg: Uint8Array): Uint8Array<ArrayBuffer
   const exifSeg = jpegSegment(0xe1, buildSampleExifPayload())
   const commentSeg = jpegSegment(
     0xfe,
-    asciiBytes('Captured via iPhone Continuity Camera - Alex Rivera personal device'),
+    asciiBytes('Captured via iPhone Continuity Camera - Jane Sample personal device'),
   )
   const out = new Uint8Array(cleanJpeg.length + exifSeg.length + commentSeg.length)
   out.set(cleanJpeg.subarray(0, 2), 0)
@@ -328,10 +336,10 @@ export async function createSampleDirtyPdf(): Promise<File> {
   const { PDFDocument, PDFName, PDFString, StandardFonts, rgb } = await loadPdfLib()
 
   const doc = await PDFDocument.create()
-  doc.setAuthor('Alex Rivera')
+  doc.setAuthor('Jane Sample')
   doc.setTitle('PCFCU Monthly Statement - Account 4491-8820-3917')
   doc.setSubject('Confidential Personal Banking & Wire Summary')
-  doc.setKeywords(['statement', 'account-4491', 'alex-rivera', 'san-francisco'])
+  doc.setKeywords(['statement', 'account-4491', 'jane-sample', 'sampletown'])
   doc.setCreator('macOS Version 15.2 (Build 24C101) Quartz PDFContext')
   doc.setProducer('Acrobat Distiller 24.0 (Macintosh)')
   doc.setCreationDate(new Date('2026-11-15T14:22:10Z'))
@@ -342,7 +350,7 @@ export async function createSampleDirtyPdf(): Promise<File> {
     '<x:xmpmeta xmlns:x="adobe:ns:meta/">' +
     '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
     '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/">' +
-    '<dc:creator><rdf:Seq><rdf:li>Alex Rivera (alex.rivera@example.test)</rdf:li></rdf:Seq></dc:creator>' +
+    '<dc:creator><rdf:Seq><rdf:li>Jane Sample (jane.sample@example.test)</rdf:li></rdf:Seq></dc:creator>' +
     '<xmp:CreatorTool>Quartz PDFContext</xmp:CreatorTool>' +
     '</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>'
   doc.catalog.set(
@@ -353,6 +361,7 @@ export async function createSampleDirtyPdf(): Promise<File> {
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold)
   const fontBody = await doc.embedFont(StandardFonts.Helvetica)
   const fontMono = await doc.embedFont(StandardFonts.Courier)
+  const fontMonoBold = await doc.embedFont(StandardFonts.CourierBold)
 
   // --- Page 1 ---
   const p1 = doc.addPage([612, 792])
@@ -388,14 +397,14 @@ export async function createSampleDirtyPdf(): Promise<File> {
     font: fontBold,
     color: rgb(0.6, 0.1, 0.1),
   })
-  p1.drawText('Account Holder:  Alex Rivera', { x: 56, y: 638, size: 11, font: fontMono })
+  p1.drawText('Account Holder:  Jane Sample', { x: 56, y: 638, size: 11, font: fontMono })
   p1.drawText('Account Number:  4491-8820-3917   |   Tax ID: ***-**-6742', {
     x: 56,
     y: 618,
     size: 11,
     font: fontMono,
   })
-  p1.drawText('Mailing Address: 742 Evergreen Terrace, Apt 4B, San Francisco, CA 94102', {
+  p1.drawText('Mailing Address: 123 Fake Street, Sampletown, ZZ 00000', {
     x: 56,
     y: 598,
     size: 11,
@@ -413,35 +422,35 @@ export async function createSampleDirtyPdf(): Promise<File> {
     ['2026-11-01', 'Direct Deposit — Payroll #88412', '+$4,280.00', '$12,940.50'],
     ['2026-11-04', 'ACH Rent Transfer — Unit 4B', '-$2,450.00', '$10,490.50'],
     ['2026-11-11', 'Mobile Check Deposit (Embedded Photo Below)', '+$620.00', '$11,110.50'],
-    ['2026-11-14', 'Harborview Clinic Card #4821', '-$245.00', '$10,865.50'],
+    ['2026-11-14', 'Harborview Clinic Card #0000', '-$245.00', '$10,865.50'],
   ]
-  p1.drawText(
-    'DATE         DESCRIPTION                                      AMOUNT       BALANCE',
-    {
-      x: 40,
-      y: 525,
-      size: 9.5,
-      font: fontBold,
-      color: rgb(0.34, 0.32, 0.3),
-    },
-  )
+  const tableRow = (date: string, desc: string, amt: string, bal: string) =>
+    `${date.padEnd(10)}   ${desc.padEnd(45)} ${amt.padStart(10)}   ${bal.padStart(10)}`
+  p1.drawText(tableRow('DATE', 'DESCRIPTION', 'AMOUNT', 'BALANCE'), {
+    x: 40,
+    y: 525,
+    size: 9.5,
+    font: fontMonoBold,
+    color: rgb(0.34, 0.32, 0.3),
+  })
   activities.forEach(([date, desc, amt, bal], idx) => {
     const y = 500 - idx * 24
-    p1.drawText(
-      `${date}   ${desc.padEnd(45, ' ')} ${amt.padStart(10, ' ')}   ${bal.padStart(10, ' ')}`,
-      {
-        x: 40,
-        y,
-        size: 9.5,
-        font: fontMono,
-      },
-    )
+    p1.drawText(tableRow(date, desc, amt, bal), { x: 40, y, size: 9.5, font: fontMono })
   })
 
   // Embed a `/DCTDecode` JPEG carrying GPS + iPhone EXIF inside Page 1
   const dirtyEmbeddedJpeg = injectSampleJpegMetadata(buildFallbackCleanJpeg())
   const embeddedImg = await doc.embedJpg(dirtyEmbeddedJpeg)
   p1.drawImage(embeddedImg, { x: 40, y: 340, width: 36, height: 36 })
+  // The embedded JPEG is a blank pixel, so outline it to show where it sits.
+  p1.drawRectangle({
+    x: 40,
+    y: 340,
+    width: 36,
+    height: 36,
+    borderColor: rgb(0.47, 0.44, 0.42),
+    borderWidth: 1,
+  })
   p1.drawText(
     'Embedded check scan JPEG (carries hidden APP1 Exif GPS 37.7749° N, 122.4194° W inside stream)',
     {
@@ -461,7 +470,7 @@ export async function createSampleDirtyPdf(): Promise<File> {
       A: {
         S: 'URI',
         URI: PDFString.of(
-          'https://banking.example.test/statements/4491-8820-3917?user=alex.rivera',
+          'https://banking.example.test/statements/4491-8820-3917?user=jane.sample',
         ),
       },
     }),
@@ -488,7 +497,7 @@ export async function createSampleDirtyPdf(): Promise<File> {
 
   p2.drawText('ABA Routing Number:      121000358', { x: 56, y: 650, size: 11, font: fontMono })
   p2.drawText('SWIFT / BIC Code:        PCFCUS6SXXX', { x: 56, y: 628, size: 11, font: fontMono })
-  p2.drawText('Beneficiary Reference:   RIVERA-ESCROW-2026-09', {
+  p2.drawText('Beneficiary Reference:   SAMPLE-ESCROW-2026-09', {
     x: 56,
     y: 606,
     size: 11,

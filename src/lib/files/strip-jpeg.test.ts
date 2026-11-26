@@ -1,3 +1,4 @@
+import { createSampleDirtyPhoto } from './sample-files'
 import { describe, expect, it } from 'vitest'
 import { inspectImage } from './inspect-image'
 import { stripJpegMetadata } from './strip-jpeg'
@@ -34,5 +35,26 @@ describe('stripJpegMetadata', () => {
     const jpeg = buildJpeg()
     expect(stripJpegMetadata(jpeg.subarray(0, jpeg.length - 2))).toBeNull()
     expect(stripJpegMetadata(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]))).toBeNull()
+  })
+})
+
+describe('stripJpegMetadata on WebKit canvas output', () => {
+  it('removes the Exif and Photoshop/IPTC segments Safari adds when encoding', async () => {
+    const sample = new Uint8Array(await (await createSampleDirtyPhoto()).arrayBuffer())
+    const clean = stripJpegMetadata(sample)!
+    const segment = (marker: number, text: string) => {
+      const payload = Array.from(text, (c) => c.charCodeAt(0))
+      return [0xff, marker, 0, payload.length + 2, ...payload]
+    }
+    const webkitStyle = new Uint8Array([
+      ...clean.subarray(0, 2),
+      ...segment(0xe1, 'Exif\0\0MM\0*'),
+      ...segment(0xed, 'Photoshop 3.0\0'),
+      ...clean.subarray(2),
+    ])
+    expect(inspectImage(webkitStyle, 'image/jpeg').ok).toBe(false)
+    const stripped = stripJpegMetadata(webkitStyle)!
+    expect(inspectImage(stripped, 'image/jpeg')).toEqual({ ok: true })
+    expect(stripped).toEqual(clean)
   })
 })

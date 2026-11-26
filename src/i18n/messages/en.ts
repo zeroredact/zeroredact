@@ -15,11 +15,10 @@ export const en = {
   },
   header: {
     tagline: 'Local PDF & photo metadata scrubber, page flattener, and pixel-burned redactor',
-    badgeText: "100% Local · connect-src 'none' · Works Offline",
-    statusOffline: 'Airplane / Offline Active',
-    statusCacheReady: 'Offline Cache Ready',
-    statusLocalTab: 'Local Browser Tab',
-    verifyButton: 'Verify Zero-Upload',
+    badgeText: 'Files stay on your device',
+    statusOffline: 'Offline',
+    statusCacheReady: 'Ready offline',
+    verifyButton: 'How to verify',
     loadAnotherFile: 'Load Another File',
     singlePhoto: 'Single photo',
     pagesCount: (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`,
@@ -36,7 +35,7 @@ export const en = {
       cspBodyMiddleCode: ' locks down ',
       cspFetchCode: 'fetch',
       cspBodyAfterCode:
-        ', XHR, and WebSockets in both the page and PDF worker, backed by a small, auditable local dependency tree with zero WebRTC or external links.',
+        ', XHR, and WebSockets in both the page and PDF worker, backed by a small, auditable local dependency tree with zero WebRTC. The only external link is the optional Pro feedback.',
       pixelTitle: 'Pixel-Burned & Flattened',
       pixelBody:
         'Flatten or redact PDFs into image-only documents to eliminate hidden layers, cropped-out margins, OCR text, and text under pre-existing rectangles.',
@@ -60,6 +59,12 @@ export const en = {
       'Load a synthetic file with planted GPS, camera EXIF, and hidden PDF metadata.',
     samplePhotoBtn: 'Try Sample Photo (GPS + EXIF)',
     samplePdfBtn: 'Try Sample PDF (2-Page Statement)',
+  },
+  pro: {
+    title: 'ZeroRedact Pro — $15 one-time',
+    features: 'Batch scrub up to 50 files · 50-page PDFs · Save redaction presets',
+    note: 'Not available yet. The button opens a short feedback form on tally.so in a new tab; your files are not sent.',
+    button: 'Tell us if you’d pay',
   },
   workspace: {
     strategyGroupAriaLabel: 'PDF processing strategy',
@@ -195,7 +200,8 @@ export const en = {
     limitsAnd: ', and ',
     limitsMid2:
       ' in both the page and the PDF worker. Browser CSP cannot block WebRTC STUN UDP probes or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable dependency set with zero ',
-    limitsSuffix: ' usage and zero external links.',
+    limitsSuffix:
+      ' usage. The only external link is the optional Pro feedback form, which opens in a new tab.',
     appWorkerCspHeading: 'App & Worker HTTP CSP (/*)',
     swCspHeading: 'Service Worker HTTP CSP (/sw.js only)',
     done: 'Done',

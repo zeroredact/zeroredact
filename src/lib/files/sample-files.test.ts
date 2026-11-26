@@ -31,7 +31,7 @@ describe('sample-files', () => {
     expect(text).toContain('Apple')
     expect(text).toContain('iPhone 16 Pro')
     expect(text).toContain('iOS 19.2')
-    expect(text).toContain('Alex Rivera')
+    expect(text).toContain('Jane Sample')
     expect(text).toContain('2026:11:14 09:42:18')
 
     // Walk IFD0 -> GPS IFD (0x8825) to verify exact 37.7749 N, 122.4194 W encoding
@@ -81,7 +81,7 @@ describe('sample-files', () => {
     expect(inspectPdf(bytes).ok).toBe(false)
 
     const raw = Buffer.from(bytes).toString('latin1')
-    expect(raw).toContain('Alex Rivera')
+    expect(raw).toContain('Jane Sample')
     expect(raw).toContain('Exif')
     expect(raw).toContain('https://banking.example.test/statements/4491-8820-3917')
 

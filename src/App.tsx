@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, EyeOff, FileCheck, Lock, RotateCcw } from 'lucide-react'
 import { DropZone } from '~/components/DropZone'
 import { MetadataReportPanel } from '~/components/MetadataReportPanel'
+import { ProFeedback } from '~/components/ProFeedback'
 import { RedactWorkspace } from '~/components/RedactWorkspace'
 import { ZeroUploadBadge } from '~/components/ZeroUploadBadge'
 import { Badge } from '~/components/ui/badge'
@@ -390,21 +391,14 @@ export function App() {
       <header className="border-b border-line bg-surface/90 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-3">
-            <svg viewBox="0 0 512 512" aria-hidden="true" className="h-8 w-8 shrink-0 rounded-lg">
-              <rect
-                x="12"
-                y="12"
-                width="488"
-                height="488"
-                rx="108"
-                fill="#FAFAF9"
-                stroke="#D6D3D1"
-                strokeWidth="20"
-              />
-              <rect x="116" y="132" width="280" height="52" rx="12" fill="#1C1917" />
-              <rect x="116" y="218" width="208" height="76" rx="12" fill="#1C1917" />
-              <rect x="116" y="328" width="280" height="52" rx="12" fill="#E7E5E4" />
-              <circle cx="368" cy="256" r="32" fill="#EA580C" />
+            {/* Same artwork as public/favicon.svg. Corners come from `rx` alone: a CSS radius
+                on top of it would clip the shape. */}
+            <svg viewBox="0 0 512 512" aria-hidden="true" className="h-9 w-9 shrink-0">
+              <rect width="512" height="512" rx="112" fill="#1C1917" />
+              <rect x="112" y="128" width="288" height="56" rx="14" fill="#FAFAF9" />
+              <rect x="112" y="216" width="176" height="80" rx="14" fill="#FAFAF9" />
+              <rect x="112" y="328" width="288" height="56" rx="14" fill="#78716C" />
+              <circle cx="360" cy="256" r="40" fill="#EA580C" />
             </svg>
             <div>
               <div className="flex items-center gap-2">
@@ -603,6 +597,8 @@ export function App() {
             </div>
           </div>
         )}
+
+        <ProFeedback />
       </main>
     </div>
   )

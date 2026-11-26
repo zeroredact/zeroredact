@@ -115,9 +115,9 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     })
 
     await page.goto('/')
-    await expect(page.getByTestId('zero-upload-badge')).toContainText("connect-src 'none'")
+    await expect(page.getByTestId('zero-upload-badge')).toContainText('Files stay on your device')
     await waitForServiceWorkerControlled(page)
-    await expect(page.getByTestId('zero-upload-badge')).toContainText('Offline Cache Ready')
+    await expect(page.getByTestId('zero-upload-badge')).toContainText('Ready offline')
 
     // 1. Verify HTTP Content-Security-Policy headers on `/` and `/sw.js`
     expect(cspByPath.get('/')).toContain("connect-src 'none'")
@@ -133,7 +133,7 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     }
 
     // Verify modal discloses HTTP CSP, /sw.js CSP, and WebRTC/navigation boundaries honestly
-    await page.getByTestId('verify-zero-upload-btn').click()
+    await page.getByTestId('zero-upload-badge').click()
     const dialog = page.getByRole('dialog')
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText("connect-src 'none'")
@@ -190,7 +190,8 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     expect(externalRequests).toEqual([])
     expect(postLoadServerResponses).toEqual([])
     expect(await cspTracker.readViolations()).toEqual([])
-    expect(cspTracker.consoleViolations).toEqual([])
+    // WebKit also logs the deliberate blocked probe from the worker to the page console.
+    expect(cspTracker.consoleViolations.filter((m) => !m.includes('worker-probe=1'))).toEqual([])
 
     // Prove main-page CSP actively blocks attempted outbound fetch too
     const blockedDirective = await page.evaluate(
@@ -215,14 +216,14 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
 
     await page.goto('/')
     await waitForServiceWorkerControlled(page)
-    await expect(page.getByTestId('zero-upload-badge')).toContainText('Offline Cache Ready')
+    await expect(page.getByTestId('zero-upload-badge')).toContainText('Ready offline')
 
     const dirtyPdf = await createDirtyTestPdf({ pages: 1, embedDirtyJpeg: true })
     await context.setOffline(true)
 
     try {
       await page.reload()
-      await expect(page.getByTestId('zero-upload-badge')).toContainText('Airplane / Offline Active')
+      await expect(page.getByTestId('zero-upload-badge')).toContainText('Offline')
       await expect(page.getByTestId('load-sample-photo')).toBeVisible()
 
       await page
@@ -268,6 +269,12 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     await expect(beforePanel).toBeVisible()
     await expect(beforePanel).toContainText('37.7749')
     await expect(beforePanel).toContainText('iPhone 16 Pro')
+
+    // The Pro feedback is a plain outbound link: new tab, no referrer, nothing embedded.
+    const feedback = page.getByTestId('pro-feedback-link')
+    await expect(feedback).toHaveAttribute('href', 'https://tally.so/r/OQG5vp')
+    await expect(feedback).toHaveAttribute('target', '_blank')
+    await expect(feedback).toHaveAttribute('rel', 'noopener noreferrer')
 
     // Verify zoom controls physically scale the canvas and allow horizontal scrolling
     const sampleCanvas = page.getByTestId('redact-canvas')
