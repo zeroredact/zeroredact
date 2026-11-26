@@ -269,7 +269,7 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     await expect(beforePanel).toContainText('37.7749')
     await expect(beforePanel).toContainText('iPhone 16 Pro')
 
-    // Verify zoom controls physically scale the canvas and allow left-aligned horizontal scrolling
+    // Verify zoom controls physically scale the canvas and allow horizontal scrolling
     const sampleCanvas = page.getByTestId('redact-canvas')
     await expect(sampleCanvas).toBeVisible()
     const fitBox = await sampleCanvas.boundingBox()
@@ -297,7 +297,49 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     })
     expect(scrollState).not.toBeNull()
     expect(scrollState!.scrollWidth).toBeGreaterThan(scrollState!.clientWidth)
-    expect(scrollState!.scrollLeft).toBe(0)
+    // (Zoom now keeps the view centre, so the left edge must be reachable rather than the start.)
+    const viewport = page.getByTestId('preview-viewport')
+    await viewport.evaluate((el) => el.scrollTo(0, 0))
+    expect((await sampleCanvas.boundingBox())!.x).toBeGreaterThanOrEqual(
+      (await viewport.boundingBox())!.x,
+    )
+
+    // Move tool, Space-drag and middle-drag pan the zoomed preview without drawing boxes.
+    const banner = page.getByTestId('processing-mode-banner')
+    const dragViewport = async (button: 'left' | 'middle' = 'left') => {
+      await viewport.evaluate((el) => el.scrollTo(0, 0))
+      const area = (await viewport.boundingBox())!
+      await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
+      await page.mouse.down({ button })
+      await page.mouse.move(area.x + area.width / 2 - 120, area.y + area.height / 2 - 80, {
+        steps: 5,
+      })
+      await page.mouse.up({ button })
+      expect(await viewport.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0)
+      await expect(banner).toContainText('0 boxes')
+    }
+    await viewport.scrollIntoViewIfNeeded()
+
+    await page.getByTestId('tool-move-btn').click()
+    await dragViewport()
+    await page.getByTestId('tool-draw-btn').click()
+
+    await dragViewport('middle')
+
+    await viewport.hover()
+    await page.keyboard.down('Space')
+    await dragViewport()
+    await page.keyboard.up('Space')
+    await expect(page.getByTestId('tool-draw-btn')).toHaveAttribute('aria-pressed', 'true')
+
+    // A jittery click is not a box.
+    await viewport.evaluate((el) => el.scrollTo(0, 0))
+    const area = (await viewport.boundingBox())!
+    await page.mouse.move(area.x + 100, area.y + 100)
+    await page.mouse.down()
+    await page.mouse.move(area.x + 104, area.y + 104)
+    await page.mouse.up()
+    await expect(banner).toContainText('0 boxes')
 
     await page.getByTestId('zoom-fit-btn').click()
     const resetFitBox = await sampleCanvas.boundingBox()
@@ -332,6 +374,36 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     await expect(page.getByTestId('processing-mode-banner')).toContainText(
       'Mode: Pixel-Burned Redaction (1 box)',
     )
+
+    // Each corner resizes the selected box while the opposite corner stays put.
+    const selectFirstBox = () => page.getByRole('button', { name: 'Box 1', exact: true }).click()
+    const handle = (corner: string) => page.getByTestId(`resize-${corner}`)
+    const centre = async (corner: string) => {
+      const b = (await handle(corner).boundingBox())!
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+    }
+    for (const [corner, opposite, dx, dy] of [
+      ['nw', 'se', 20, 15],
+      ['ne', 'sw', -20, 15],
+      ['sw', 'ne', 20, -15],
+      ['se', 'nw', -20, -15],
+    ] as const) {
+      const from = await centre(corner)
+      const fixed = await centre(opposite)
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      await page.mouse.move(from.x + dx, from.y + dy, { steps: 4 })
+      await page.mouse.up()
+      const to = await centre(corner)
+      expect(to.x).toBeCloseTo(from.x + dx, 0)
+      expect(to.y).toBeCloseTo(from.y + dy, 0)
+      expect((await centre(opposite)).x).toBeCloseTo(fixed.x, 0)
+      expect((await centre(opposite)).y).toBeCloseTo(fixed.y, 0)
+      await expect(page.getByTestId('processing-mode-banner')).toContainText('(1 box)')
+      // One drag is one undo step; restore the original box for the pixel checks below.
+      await page.getByTestId('undo-btn').click()
+      await selectFirstBox()
+    }
 
     // Test Undo and re-draw
     await page.getByTestId('undo-btn').click()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -6,11 +6,13 @@ import {
   Eraser,
   EyeOff,
   FileCheck2,
+  Hand,
   Layers,
   Loader2,
   RotateCcw,
   ShieldAlert,
   Sparkles,
+  SquareDashed,
   Trash2,
   Undo2,
   ZoomIn,
@@ -31,9 +33,23 @@ import {
 } from '~/types/files'
 
 const PREVIEW_MAX_SIDE = 1100
+/** Pointer travel (CSS px) below which a press counts as a click, not a new box. */
+const CLICK_SLOP_PX = 6
 
 type ZoomSetting = 'fit' | 100 | 150 | 200
 type Point = { x: number; y: number }
+type Tool = 'draw' | 'move'
+const CORNERS = ['nw', 'ne', 'sw', 'se'] as const
+type Corner = (typeof CORNERS)[number]
+type Resize = {
+  idx: number
+  original: Box
+  draft: Box
+  /** The opposite corner, which stays put. */
+  anchor: Point
+  /** Pointer offset from the dragged corner at press time, so the box doesn't jump. */
+  grab: Point
+}
 
 export interface RedactWorkspaceProps {
   file: File
@@ -92,7 +108,16 @@ export function RedactWorkspace({
   const [page, setPage] = useState(0)
   const [zoom, setZoom] = useState<ZoomSetting>('fit')
   const [selectedBoxIdx, setSelectedBoxIdx] = useState<number | null>(null)
-  const [drag, setDrag] = useState<{ start: Point; current: Point } | null>(null)
+  const [drag, setDrag] = useState<{ start: Point; current: Point; origin: Point } | null>(null)
+  const [resize, setResize] = useState<Resize | null>(null)
+  const [tool, setTool] = useState<Tool>('draw')
+  const [spaceHeld, setSpaceHeld] = useState(false)
+  const [panning, setPanning] = useState(false)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const hoveringRef = useRef(false)
+  const panRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
+  const zoomAnchorRef = useRef<Point | null>(null)
+  const panMode = tool === 'move' || spaceHeld
   const [history, setHistory] = useState<Redactions[]>([])
   const [canvasAspect, setCanvasAspect] = useState<{ width: number; height: number } | null>(null)
 
@@ -215,6 +240,31 @@ export function RedactWorkspace({
       const target = e.target as HTMLElement | null
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
 
+      // Space only means "move" while the pointer is over the preview, so it still
+      // scrolls the page and activates focused buttons everywhere else.
+      if (e.code === 'Space' && hoveringRef.current) {
+        e.preventDefault()
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        setSpaceHeld(true)
+        return
+      }
+
+      if (e.key === 'Escape') {
+        setDrag(null)
+        setResize(null)
+        setSelectedBoxIdx(null)
+        return
+      }
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        const key = e.key.toLowerCase()
+        if (key === 'd' || key === 'm') {
+          setDrag(null)
+          setTool(key === 'd' ? 'draw' : 'move')
+          return
+        }
+      }
+
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
         if (history.length > 0) {
           e.preventDefault()
@@ -233,13 +283,73 @@ export function RedactWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleUndo, history.length, removeBoxAt, selectedBoxIdx])
 
+  useEffect(() => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') setSpaceHeld(false)
+    }
+    const onBlur = () => setSpaceHeld(false)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
+
+  // Keep whatever was in the middle of the preview in the middle after a zoom change.
+  const changeZoom = (level: ZoomSetting) => {
+    const el = viewportRef.current
+    if (el && level !== zoom) {
+      zoomAnchorRef.current = {
+        x: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
+        y: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
+      }
+    }
+    setZoom(level)
+  }
+
+  useLayoutEffect(() => {
+    const el = viewportRef.current
+    const anchor = zoomAnchorRef.current
+    zoomAnchorRef.current = null
+    if (!el || !anchor) return
+    el.scrollLeft = anchor.x * el.scrollWidth - el.clientWidth / 2
+    el.scrollTop = anchor.y * el.scrollHeight - el.clientHeight / 2
+  }, [zoom])
+
+  const startPan = (e: React.PointerEvent<HTMLDivElement>) => {
+    const middleButton = e.button === 1
+    if (!middleButton && !(e.button === 0 && panMode)) return
+    e.preventDefault()
+    const el = e.currentTarget
+    el.setPointerCapture(e.pointerId)
+    panRef.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop }
+    setPanning(true)
+  }
+
+  const movePan = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pan = panRef.current
+    if (!pan) return
+    e.currentTarget.scrollLeft = pan.left - (e.clientX - pan.x)
+    e.currentTarget.scrollTop = pan.top - (e.clientY - pan.y)
+  }
+
+  const endPan = () => {
+    panRef.current = null
+    setPanning(false)
+  }
+
   const readPoint = (e: React.PointerEvent<HTMLCanvasElement>): Point =>
     pointInRect(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)
 
   const finishDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!drag) return
     const end = readPoint(e)
-    const box = normalizeBox(drag.start, end)
+    const travelled = Math.max(
+      Math.abs(e.clientX - drag.origin.x),
+      Math.abs(e.clientY - drag.origin.y),
+    )
+    const box = travelled < CLICK_SLOP_PX ? null : normalizeBox(drag.start, end)
     setDrag(null)
 
     if (box) {
@@ -249,7 +359,7 @@ export function RedactWorkspace({
       return
     }
 
-    // Short click (< MIN_BOX): hit-test existing boxes from top-most to bottom-most for selection.
+    // Short click or sliver: hit-test existing boxes from top-most to bottom-most for selection.
     let hitIndex: number | null = null
     for (let i = pageBoxes.length - 1; i >= 0; i--) {
       const b = pageBoxes[i]!
@@ -262,6 +372,59 @@ export function RedactWorkspace({
   }
 
   const dragPreview = drag ? normalizeBox(drag.start, drag.current) : null
+
+  // Ignore a resize whose box was deleted or undone mid-drag.
+  const liveResize = resize && pageBoxes[resize.idx] === resize.original ? resize : null
+  const displayBoxes = liveResize
+    ? pageBoxes.map((b, i) => (i === liveResize.idx ? liveResize.draft : b))
+    : pageBoxes
+  const handleBox =
+    selectedBoxIdx !== null && !panMode && !processing ? displayBoxes[selectedBoxIdx] : undefined
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>, corner: Corner) => {
+    const canvas = canvasRef.current
+    if (e.button !== 0 || selectedBoxIdx === null || !canvas) return
+    const original = pageBoxes[selectedBoxIdx]
+    if (!original) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const west = corner.endsWith('w')
+    const north = corner.startsWith('n')
+    const rect = canvas.getBoundingClientRect()
+    setResize({
+      idx: selectedBoxIdx,
+      original,
+      draft: original,
+      anchor: {
+        x: west ? original.x + original.w : original.x,
+        y: north ? original.y + original.h : original.y,
+      },
+      grab: {
+        x: e.clientX - (rect.left + (west ? original.x : original.x + original.w) * rect.width),
+        y: e.clientY - (rect.top + (north ? original.y : original.y + original.h) * rect.height),
+      },
+    })
+  }
+
+  const moveResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const canvas = canvasRef.current
+    if (!resize || !canvas) return
+    const point = pointInRect(
+      canvas.getBoundingClientRect(),
+      e.clientX - resize.grab.x,
+      e.clientY - resize.grab.y,
+    )
+    // Too small to be a box: keep the last valid shape.
+    const draft = normalizeBox(resize.anchor, point)
+    if (draft) setResize({ ...resize, draft })
+  }
+
+  const finishResize = () => {
+    setResize(null)
+    if (!liveResize || liveResize.draft === liveResize.original) return
+    commitRedactions({ ...redactions, [page]: displayBoxes })
+  }
 
   const boxStyle = (b: Box) => ({
     left: `${b.x * 100}%`,
@@ -385,6 +548,37 @@ export function RedactWorkspace({
         {/* Workspace Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
+            <div
+              className="flex items-center gap-1 rounded-lg border border-line bg-subtle/60 p-1"
+              role="group"
+              aria-label={m.workspace.toolAriaLabel}
+            >
+              {(['draw', 'move'] as const).map((id) => {
+                const Icon = id === 'draw' ? SquareDashed : Hand
+                const active = (panMode ? 'move' : 'draw') === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    data-testid={`tool-${id}-btn`}
+                    aria-pressed={active}
+                    aria-keyshortcuts={id === 'draw' ? 'D' : 'M'}
+                    title={id === 'draw' ? m.workspace.toolDrawTitle : m.workspace.toolMoveTitle}
+                    onClick={() => setTool(id)}
+                    className={cn(
+                      'inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors',
+                      active
+                        ? 'bg-surface text-ink shadow-xs ring-1 ring-line'
+                        : 'text-ink-soft hover:text-ink',
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{id === 'draw' ? m.workspace.toolDraw : m.workspace.toolMove}</span>
+                  </button>
+                )
+              })}
+            </div>
+
             {isPdf && (
               <div className="mr-1 flex items-center gap-1.5 rounded-lg border border-line bg-subtle/60 p-1">
                 <Button
@@ -437,7 +631,7 @@ export function RedactWorkspace({
                   type="button"
                   data-testid={`zoom-${level}-btn`}
                   aria-pressed={zoom === level}
-                  onClick={() => setZoom(level)}
+                  onClick={() => changeZoom(level)}
                   className={cn(
                     'cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors',
                     zoom === level
@@ -551,8 +745,22 @@ export function RedactWorkspace({
         )}
 
         <div
+          ref={viewportRef}
+          data-testid="preview-viewport"
+          onPointerEnter={() => {
+            hoveringRef.current = true
+          }}
+          onPointerLeave={() => {
+            hoveringRef.current = false
+          }}
+          onPointerDown={startPan}
+          onPointerMove={movePan}
+          onPointerUp={endPan}
+          onPointerCancel={endPan}
+          onLostPointerCapture={endPan}
           className={cn(
             'flex max-h-[540px] overflow-auto rounded-xl border border-line bg-subtle p-4',
+            panning ? 'cursor-grabbing select-none' : panMode && 'cursor-grab',
             renderStatus !== 'ready' && 'hidden',
           )}
         >
@@ -565,14 +773,16 @@ export function RedactWorkspace({
               data-testid="redact-canvas"
               aria-label={m.workspace.canvasAriaLabel(file.name, page + 1, pageCount)}
               className={cn(
-                'block h-auto cursor-crosshair touch-none rounded-sm border border-line-strong bg-white select-none',
+                'block h-auto touch-none rounded-sm border border-line-strong bg-white select-none',
+                panning ? 'cursor-grabbing' : panMode ? 'cursor-grab' : 'cursor-crosshair',
                 zoom === 'fit' ? 'max-w-full' : 'w-full',
               )}
               onPointerDown={(e) => {
-                if (processing || renderStatus !== 'ready') return
+                // Move mode and non-primary buttons bubble to the viewport instead of drawing.
+                if (e.button !== 0 || panMode || processing || renderStatus !== 'ready') return
                 e.currentTarget.setPointerCapture(e.pointerId)
                 const start = readPoint(e)
-                setDrag({ start, current: start })
+                setDrag({ start, current: start, origin: { x: e.clientX, y: e.clientY } })
               }}
               onPointerMove={(e) => {
                 if (!drag) return
@@ -583,7 +793,7 @@ export function RedactWorkspace({
             />
 
             <div className="pointer-events-none absolute inset-0">
-              {pageBoxes.map((box, idx) => {
+              {displayBoxes.map((box, idx) => {
                 const selected = idx === selectedBoxIdx
                 return (
                   <div
@@ -603,6 +813,31 @@ export function RedactWorkspace({
                   className="absolute border-2 border-dashed border-accent bg-black/55"
                 />
               )}
+
+              {handleBox &&
+                CORNERS.map((corner) => (
+                  <div
+                    key={corner}
+                    aria-hidden="true"
+                    data-testid={`resize-${corner}`}
+                    style={{
+                      left: `${(handleBox.x + (corner.endsWith('e') ? handleBox.w : 0)) * 100}%`,
+                      top: `${(handleBox.y + (corner.startsWith('s') ? handleBox.h : 0)) * 100}%`,
+                    }}
+                    className={cn(
+                      'pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 touch-none items-center justify-center',
+                      corner === 'nw' || corner === 'se'
+                        ? 'cursor-nwse-resize'
+                        : 'cursor-nesw-resize',
+                    )}
+                    onPointerDown={(e) => startResize(e, corner)}
+                    onPointerMove={moveResize}
+                    onPointerUp={finishResize}
+                    onPointerCancel={() => setResize(null)}
+                  >
+                    <span className="h-3 w-3 rounded-xs border-2 border-accent bg-white" />
+                  </div>
+                ))}
             </div>
           </div>
         </div>

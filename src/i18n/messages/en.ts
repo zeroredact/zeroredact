@@ -96,6 +96,11 @@ export const en = {
     pageButton: (pageNumber: number) => `Page ${pageNumber}`,
     zoomAriaLabel: 'Zoom level',
     zoomFit: 'Fit',
+    toolAriaLabel: 'Pointer tool',
+    toolDraw: 'Draw',
+    toolDrawTitle: 'Draw redaction boxes (D)',
+    toolMove: 'Move',
+    toolMoveTitle: 'Drag to move around the preview (M, or hold Space)',
     undo: 'Undo',
     clearPage: 'Clear Page',
     clearAll: 'Clear All',
@@ -106,7 +111,7 @@ export const en = {
     boxesOnPage: (count: number, pageNumber: number) =>
       `${count} redaction ${count === 1 ? 'box' : 'boxes'} on page ${pageNumber}`,
     interactionHints:
-      'Drag on document to redact · Click box + Backspace to delete · ⌘Z / Ctrl+Z to undo',
+      'Drag to redact · Move tool (M), Space-drag or middle-drag to pan · Click a box to resize by its corners or press Backspace to delete · ⌘Z / Ctrl+Z to undo',
     boxesListAriaLabel: 'Redaction boxes on current page',
     boxLabel: (index: number) => `Box ${index}`,
     removeBoxAriaLabel: (index: number) => `Remove redaction box ${index}`,
