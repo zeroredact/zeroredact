@@ -1,0 +1,10 @@
+node_modules
+dist
+playwright-report
+test-results
+*.local
+.DS_Store
+.idea/
+.vscode/
+.env
+.env.*

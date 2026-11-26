@@ -1,0 +1,18 @@
+{
+  "name": "ZeroRedact — Zero-Upload PDF & Photo Redactor",
+  "short_name": "ZeroRedact",
+  "description": "100% local PDF and photo metadata scrubber and pixel-burned redactor. Zero uploads, works offline.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fafaf9",
+  "theme_color": "#1c1917",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

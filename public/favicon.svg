@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">ZeroRedact</title>
+  <rect x="12" y="12" width="488" height="488" rx="108" fill="#FAFAF9" stroke="#D6D3D1" stroke-width="16" />
+  <rect x="116" y="132" width="280" height="52" rx="12" fill="#1C1917" />
+  <rect x="116" y="218" width="208" height="76" rx="12" fill="#1C1917" />
+  <rect x="116" y="328" width="280" height="52" rx="12" fill="#E7E5E4" />
+  <circle cx="368" cy="256" r="30" fill="#EA580C" />
+</svg>
