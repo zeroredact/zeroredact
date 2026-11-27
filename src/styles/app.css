@@ -81,3 +81,18 @@
     background-repeat: no-repeat;
   }
 }
+
+/* Keep the static crawler/no-JS summary hidden while the JS bundle boots so visitors never see a
+   flash of fallback text before React mounts, while still revealing it if JS is disabled. */
+@keyframes static-fallback-reveal {
+  to {
+    visibility: visible;
+    opacity: 1;
+  }
+}
+
+.static-fallback {
+  visibility: hidden;
+  opacity: 0;
+  animation: static-fallback-reveal 0.15s ease-out 2s forwards;
+}

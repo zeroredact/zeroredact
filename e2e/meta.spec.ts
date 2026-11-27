@@ -59,3 +59,24 @@ test('the app replaces the static summary once it loads', async ({ page }) => {
   await expect(page.getByTestId('load-sample-photo')).toBeVisible()
   await expect(page.getByText('black out PDFs and photos without uploading them')).toHaveCount(0)
 })
+
+test('static summary stays hidden on initial paint to prevent flash, then reveals without JS', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ javaScriptEnabled: false })
+  try {
+    const page = await context.newPage()
+    await page.goto('/')
+
+    const fallback = page.locator('main.static-fallback')
+    await expect(fallback).toBeAttached()
+    await expect(fallback).toHaveCSS('opacity', '0')
+    await expect(fallback).toHaveCSS('visibility', 'hidden')
+
+    // After the reveal delay, no-JS visitors can still read the fallback summary.
+    await expect(fallback).toHaveCSS('opacity', '1', { timeout: 4000 })
+    await expect(fallback).toHaveCSS('visibility', 'visible')
+  } finally {
+    await context.close()
+  }
+})

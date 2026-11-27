@@ -87,7 +87,10 @@
       everything inside #root on first render. Keep it in step with public/llms.txt.
     -->
     <div id="root">
-      <main class="mx-auto max-w-3xl px-4 py-10 text-sm leading-relaxed text-ink-soft sm:px-6">
+      <main
+        class="static-fallback mx-auto max-w-3xl px-4 py-10 text-sm leading-relaxed text-ink-soft sm:px-6"
+        style="opacity: 0; visibility: hidden"
+      >
         <h1 class="text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
           ZeroRedact: black out PDFs and photos without uploading them
         </h1>
