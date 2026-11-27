@@ -146,7 +146,7 @@ export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
   if (pageCount > FREE_MAX_PDF_PAGES) {
     throw new PdfProcessError(
       'pdf_too_many_pages',
-      `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${pageCount} pages).`,
+      `Supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${pageCount} pages).`,
       pageCount,
     )
   }

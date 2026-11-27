@@ -1,10 +1,10 @@
 /**
- * Shared contracts and Free-tier guardrails for ZeroRedact.
+ * Shared contracts and browser input guardrails for ZeroRedact.
  *
  * ## Page Indexing Convention (CRITICAL — MUST MATCH ACROSS ALL MODULES)
  * - All internal TypeScript APIs and state use **0-based page indices** (`0 .. pageCount - 1`):
  *   - `Redactions` (`Record<number, Box[]>`) keys are **0-based**: a single-frame photo is always
- *     page `0`; a 5-page PDF uses keys `0, 1, 2, 3, 4`.
+ *     page `0`; a 25-page PDF uses keys `0 .. 24`.
  *   - `PdfHandle.renderPage(index, maxSide, canvas?)` takes a **0-based** `index` and internally
  *     translates `index + 1` only when calling `pdfjs` (`pdf.getPage(index + 1)`).
  *   - Human-facing UI labels and metadata source strings (e.g. `"Page 1 of 5"`) add `+ 1` at the
@@ -21,8 +21,8 @@ export type SupportedMime = (typeof SUPPORTED_MIMES)[number]
 export type SupportedImageMime = Exclude<SupportedMime, 'application/pdf'>
 export type OutputMime = 'image/jpeg' | 'application/pdf'
 
-/** Free-tier maximum page count for PDFs (Notion §6: Free Forever = up to 5 pages). */
-export const FREE_MAX_PDF_PAGES = 5
+/** Maximum page count for PDFs (browser memory guardrail: up to 25 pages). */
+export const FREE_MAX_PDF_PAGES = 25
 
 /** Maximum compressed input file size in bytes (25 MiB). */
 export const MAX_FILE_BYTES = 25 * 1024 * 1024
@@ -213,7 +213,7 @@ export interface ProcessFileOptions {
   outputStem?: string
 }
 
-/** Machine-readable failure codes enforced by Free-tier input guardrails and fail-closed verifiers. */
+/** Machine-readable failure codes enforced by input guardrails and fail-closed verifiers. */
 export type ProcessFileErrorReason =
   | 'empty_file'
   | 'file_too_large'

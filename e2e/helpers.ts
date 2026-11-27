@@ -235,10 +235,10 @@ export async function createDirtyTestPdf(
 }
 
 /**
- * Builds a 6-page PDF exceeding FREE_MAX_PDF_PAGES (5).
+ * Builds a 26-page PDF exceeding FREE_MAX_PDF_PAGES (25).
  */
-export async function createSixPagePdf(): Promise<Uint8Array<ArrayBuffer>> {
-  return createDirtyTestPdf({ pages: 6, embedDirtyJpeg: false })
+export async function createOverLimitPagePdf(): Promise<Uint8Array<ArrayBuffer>> {
+  return createDirtyTestPdf({ pages: 26, embedDirtyJpeg: false })
 }
 
 /**

@@ -74,24 +74,24 @@ describe('scrubPdf', () => {
     })
   })
 
-  it('preserves page count, page dimensions, and vector font layer up to 5 pages', async () => {
-    const result = await scrubPdf(await buildDirtyPdf({ pages: 5 }))
-    expect(result.pageCount).toBe(5)
+  it('preserves page count, page dimensions, and vector font layer up to 25 pages', async () => {
+    const result = await scrubPdf(await buildDirtyPdf({ pages: 25 }))
+    expect(result.pageCount).toBe(25)
     expect(result.hadTextLayer).toBe(true)
     const doc = await PDFDocument.load(result.bytes, { updateMetadata: false })
-    expect(doc.getPageCount()).toBe(5)
+    expect(doc.getPageCount()).toBe(25)
     expect(doc.getPage(0).getSize()).toEqual({ width: 300, height: 200 })
     expect(latin1(result.bytes)).toContain('/BaseFont /Helvetica')
     expect(doc.getProducer()).toBeUndefined()
     expect(doc.getCreationDate()).toBeUndefined()
   })
 
-  it('rejects a 6-page PDF with pdf_too_many_pages (Free-tier 5-page limit)', async () => {
-    const sixPage = await buildDirtyPdf({ pages: 6 })
-    await expect(scrubPdf(sixPage)).rejects.toMatchObject({
+  it('rejects a 26-page PDF with pdf_too_many_pages (25-page limit)', async () => {
+    const overLimit = await buildDirtyPdf({ pages: 26 })
+    await expect(scrubPdf(overLimit)).rejects.toMatchObject({
       name: 'PdfProcessError',
       reason: 'pdf_too_many_pages',
-      pageCount: 6,
+      pageCount: 26,
     })
   })
 

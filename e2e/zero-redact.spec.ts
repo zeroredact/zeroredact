@@ -8,7 +8,7 @@ import {
   createEncryptedTestPdf,
   createHiddenLayerAndCroppedPdf,
   createOversizedDimensionPng,
-  createSixPagePdf,
+  createOverLimitPagePdf,
   createTwoToneDirtyJpeg,
   drawRedactionBox,
   readDownloadBytes,
@@ -71,7 +71,7 @@ function isHttpNetworkRequest(req: Request): boolean {
   )
 }
 
-test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Security Suite', () => {
+test.describe('ZeroRedact — E2E, Worker HTTP CSP, Offline & Security Suite', () => {
   test('serves HTTP CSP on page AND pdf.js worker (blocking worker fetch), isolates /sw.js CSP, and emits zero post-load traffic', async ({
     page,
     baseURL,
@@ -270,7 +270,7 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     await expect(beforePanel).toContainText('37.7749')
     await expect(beforePanel).toContainText('iPhone 16 Pro')
 
-    // The Pro feedback is a plain outbound link: new tab, no referrer, nothing embedded.
+    // The feedback link is a plain outbound link: new tab, no referrer, nothing embedded.
     const feedback = page.getByTestId('pro-feedback-link')
     await expect(feedback).toHaveAttribute('href', 'https://tally.so/r/OQG5vp')
     await expect(feedback).toHaveAttribute('target', '_blank')
@@ -566,7 +566,7 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     expect(await cspTracker.readViolations()).toEqual([])
   })
 
-  test('enforces Free-tier & memory guardrails: >5-page PDFs, 784 MB PNG pixel bombs, encrypted PDFs, multi-file drops, and invalid files', async ({
+  test('enforces browser & memory guardrails: >25-page PDFs, 784 MB PNG pixel bombs, encrypted PDFs, multi-file drops, and invalid files', async ({
     page,
   }) => {
     const cspTracker = await installCspViolationTracker(page)
@@ -583,12 +583,14 @@ test.describe('ZeroRedact Free Edition — E2E, Worker HTTP CSP, Offline & Secur
     await expect(errorBanner).toContainText('50 MP')
     await expect(page.getByTestId('redact-canvas')).toHaveCount(0)
 
-    // 2. 6-page PDF (> 5-page Free limit)
-    const sixPagePdf = await createSixPagePdf()
-    await fileInput.setInputFiles(toFilePayload('six-pages.pdf', 'application/pdf', sixPagePdf))
+    // 2. 26-page PDF (> 25-page limit)
+    const overLimitPdf = await createOverLimitPagePdf()
+    await fileInput.setInputFiles(
+      toFilePayload('twenty-six-pages.pdf', 'application/pdf', overLimitPdf),
+    )
     await expect(errorBanner).toBeVisible()
-    await expect(errorBanner).toContainText('6 pages')
-    await expect(errorBanner).toContainText('up to 5 pages')
+    await expect(errorBanner).toContainText('26 pages')
+    await expect(errorBanner).toContainText('up to 25 pages')
     await expect(page.getByTestId('redact-canvas')).toHaveCount(0)
 
     // 3. Encrypted PDF

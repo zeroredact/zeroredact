@@ -117,16 +117,16 @@ describe('validateInputBytes & processFile guardrails', () => {
     })
   })
 
-  it('rejects 6-page PDFs with pdf_too_many_pages in both scrub_only and pixel_redact modes', async () => {
-    const sixPages = new File([await buildDirtyPdf({ pages: 6 })], 'long.pdf', {
+  it('rejects 26-page PDFs with pdf_too_many_pages in both scrub_only and pixel_redact modes', async () => {
+    const overLimitPages = new File([await buildDirtyPdf({ pages: 26 })], 'long.pdf', {
       type: 'application/pdf',
     })
-    expect(await processFile(sixPages)).toMatchObject({
+    expect(await processFile(overLimitPages)).toMatchObject({
       ok: false,
       reason: 'pdf_too_many_pages',
     })
     expect(
-      await processFile(sixPages, {
+      await processFile(overLimitPages, {
         redactions: { 0: [{ x: 0.1, y: 0.1, w: 0.3, h: 0.2 }] },
       }),
     ).toMatchObject({

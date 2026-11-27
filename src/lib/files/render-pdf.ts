@@ -171,7 +171,7 @@ export type RedactPdfOutput = {
 }
 
 /**
- * Enforces the 5-page Free limit up front (before canvas rasterization), draws every page onto a
+ * Enforces the 25-page limit up front (before canvas rasterization), draws every page onto a
  * `<canvas>`, burns any solid `#000` boxes into pixels (with DCT bleed padding), zeroes Safari
  * canvas memory after each page, rebuilds an image-only PDF, and verifies zero metadata + zero
  * remaining font/text layers. Passing `{}` flattens all pages cleanly with 0 boxes.
@@ -180,7 +180,7 @@ export async function redactPdf(
   bytes: Uint8Array,
   redactions: Redactions,
 ): Promise<RedactPdfOutput> {
-  // Pre-flight structural check with pdf-lib so unreadable and >5-page PDFs are rejected
+  // Pre-flight structural check with pdf-lib so unreadable and >25-page PDFs are rejected
   // deterministically BEFORE spawning pdf.js or allocating any canvas pixels. pdf-lib cannot decrypt,
   // so encrypted files skip it: pdf.js rejects those needing a password, and the page limit is
   // re-checked after opening.
@@ -210,7 +210,7 @@ export async function redactPdf(
     if (preflightPageCount > FREE_MAX_PDF_PAGES) {
       throw new PdfProcessError(
         'pdf_too_many_pages',
-        `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${preflightPageCount} pages).`,
+        `Supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${preflightPageCount} pages).`,
         preflightPageCount,
       )
     }
@@ -228,7 +228,7 @@ export async function redactPdf(
     if (pdf.pageCount > FREE_MAX_PDF_PAGES) {
       throw new PdfProcessError(
         'pdf_too_many_pages',
-        `Free version supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${pdf.pageCount} pages).`,
+        `Supports PDFs up to ${FREE_MAX_PDF_PAGES} pages (this PDF has ${pdf.pageCount} pages).`,
         pdf.pageCount,
       )
     }

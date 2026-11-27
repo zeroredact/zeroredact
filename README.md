@@ -9,7 +9,7 @@ Client-side PDF and photo metadata scrubber, page flattener, and pixel-burned re
   - `public/_headers` (and `vite.config.ts` in `pnpm preview`) serves `connect-src 'none'` on `/*` (covering HTML, JS bundles, and `pdf.worker.min-*.mjs`), while detaching and scoping `default-src 'none'; script-src 'self'; connect-src 'self'` strictly to `/sw.js` so offline precaching works without breaking page loads.
 - **Honest Browser CSP Boundaries**:
   - HTTP `connect-src 'none'` blocks `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, and `sendBeacon` in both the main document and the `pdf.js` worker.
-  - Browser CSP cannot block WebRTC STUN/ICE UDP candidates or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable local dependency tree (`react`, `pdf-lib`, `pdfjs-dist`), zero `RTCPeerConnection` usage, and a single external link (the Pro feedback form on `tally.so`, opened by the user in a new tab with `noreferrer`; nothing from it is loaded into the app).
+  - Browser CSP cannot block WebRTC STUN/ICE UDP candidates or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable local dependency tree (`react`, `pdf-lib`, `pdfjs-dist`), zero `RTCPeerConnection` usage, and a single external link (the optional feedback form on `tally.so`, opened by the user in a new tab with `noreferrer`; nothing from it is loaded into the app).
 - **PDF Hidden-Content Detection & Page Flattening**:
   - **Flatten Pages to Pixels (0 boxes)** and **Pixel-Burned Redaction (≥ 1 box)** rasterize every page onto `<canvas>` and rebuild an image-only PDF with zero fonts, zero selectable text, zero hidden layers, and zero off-crop content.
   - Detects `/OCProperties` (switched-off layers that become visible if metadata-scrubbed without flattening), `CropBox`/`TrimBox` < `MediaBox`, invisible OCR text (`3 Tr`), and masked/alternate images — automatically defaulting to **Flatten Pages** (`scrubPdf` fails closed on `/OCProperties`).
@@ -24,10 +24,10 @@ PDFs with form fields, signatures or markup annotations, and PDFs encrypted with
 password, can only be **flattened** or redacted. Scrubbing alone would erase visible content or
 cannot decrypt the file.
 
-## Free Version Limits
+## Browser Limits
 
 - **1 file at a time** (JPEG, PNG, WebP, or a PDF that opens without a password)
-- **Up to 5 pages** per PDF
+- **Up to 25 pages** per PDF
 - **Up to 25 MiB** compressed input size (`<= 50 MP` / `12,000 px` per image side)
 
 ## Adding a Locale

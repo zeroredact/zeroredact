@@ -48,7 +48,7 @@ export function validateInputBytes(bytes: Uint8Array): ValidateInputResult {
     return {
       ok: false,
       reason: 'file_too_large',
-      message: `File exceeds the ${MAX_FILE_MB} MB Free-tier size limit.`,
+      message: `File exceeds the ${MAX_FILE_MB} MB size limit.`,
     }
   }
   const mime = sniffMime(bytes)
@@ -144,7 +144,7 @@ export function buildOutputFileName(
 
 /**
  * Complete local pipeline:
- * 1. Enforces Free-tier guardrails (`empty_file`, `file_too_large`, `image_too_large`, `unsupported_mime`, `pdf_encrypted`, `pdf_too_many_pages`, `pdf_hidden_layers`).
+ * 1. Enforces input guardrails (`empty_file`, `file_too_large`, `image_too_large`, `unsupported_mime`, `pdf_encrypted`, `pdf_too_many_pages`, `pdf_hidden_layers`).
  * 2. Scrubs metadata (`scrub_only`), flattens pages without boxes (`flatten_clean`), or burns `#000` boxes into pixels (`pixel_redact`).
  * 3. Verifies output bytes via BOTH `inspectImage`/`inspectPdf` AND a full `extractBeforeMetadata` re-parse (`fields.length === 0`) before unlocking download.
  */
@@ -163,7 +163,7 @@ export async function processFile(
     return {
       ok: false,
       reason: 'file_too_large',
-      message: `File exceeds the ${MAX_FILE_MB} MB Free-tier size limit.`,
+      message: `File exceeds the ${MAX_FILE_MB} MB size limit.`,
     }
   }
 

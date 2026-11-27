@@ -9,12 +9,12 @@ import type { MetadataCategory, PdfContentRiskCode, TextLayerStatus } from '~/ty
 export const en = {
   common: {
     brandName: 'ZeroRedact',
-    freeEdition: 'Free Edition',
+    freeEdition: '100% Local',
     appTitle: 'ZeroRedact — Local PDF & Photo Redactor',
     languageLabel: 'Language',
   },
   header: {
-    tagline: 'Local PDF & photo metadata scrubber, page flattener, and pixel-burned redactor',
+    tagline: 'Local PDF & photo metadata scrubber and pixel-burned redactor',
     badgeText: 'Files stay on your device',
     statusOffline: 'Offline',
     statusCacheReady: 'Ready offline',
@@ -24,24 +24,24 @@ export const en = {
     pagesCount: (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`,
   },
   landing: {
-    heroTitle: 'Strip hidden metadata & burn redactions locally',
+    heroTitle: 'Black out sensitive docs without uploading them',
     heroSubtitle:
-      'Cloud PDF tools upload your documents to remote servers, and black rectangles drawn in desktop preview apps often leave selectable text underneath. ZeroRedact inspects, flattens, and byte-verifies your file inside your browser tab.',
+      'Black rectangles in desktop PDF viewers often leave selectable text underneath, and cloud tools upload your files. ZeroRedact scrubs hidden metadata, flattens pages, and burns redactions into pixels right in your browser tab.',
     guaranteesAriaLabel: 'Privacy guarantees',
     cards: {
-      cspTitle: 'HTTP CSP + Minimal Codebase',
+      cspTitle: 'Zero Uploads (Locked by CSP)',
       cspBodyBeforeCode: 'HTTP ',
       cspCode: "connect-src 'none'",
-      cspBodyMiddleCode: ' locks down ',
+      cspBodyMiddleCode: ' blocks ',
       cspFetchCode: 'fetch',
       cspBodyAfterCode:
-        ', XHR, and WebSockets in both the page and PDF worker, backed by a small, auditable local dependency tree with zero WebRTC. The only external link is the optional Pro feedback.',
-      pixelTitle: 'Pixel-Burned & Flattened',
+        ', XHR, and WebSockets in both the page and PDF worker—no backend, no analytics, and zero WebRTC. Only an optional feedback link.',
+      pixelTitle: 'Nothing Left Underneath',
       pixelBody:
-        'Flatten or redact PDFs into image-only documents to eliminate hidden layers, cropped-out margins, OCR text, and text under pre-existing rectangles.',
-      byteTitle: 'Byte-Allowlist Verified',
+        'Flatten or redact PDFs into image-only documents—destroying hidden layers, cropped margins, OCR text, and text under existing black boxes.',
+      byteTitle: 'Verified Clean Before Download',
       byteBody:
-        'Every output JPEG and PDF — including embedded JPEG streams — is re-parsed and checked against a strict binary allowlist before download unlocks.',
+        'Every exported JPEG and PDF—including embedded images—is re-parsed against a strict binary allowlist before download unlocks.',
     },
   },
   dropzone: {
@@ -61,10 +61,11 @@ export const en = {
     samplePdfBtn: 'Try Sample PDF (2-Page Statement)',
   },
   pro: {
-    title: 'ZeroRedact Pro — $15 one-time',
-    features: 'Batch scrub up to 50 files · 50-page PDFs · Save redaction presets',
-    note: 'Not available yet. The button opens a short feedback form on tally.so in a new tab; your files are not sent.',
-    button: 'Tell us if you’d pay',
+    title: 'Need batch redaction or a self-hosted SDK?',
+    features:
+      'Tell us what is missing for your workflow, or if you want to embed ZeroRedact in your own app.',
+    note: 'Opens a short form on tally.so in a new tab. Files are never sent.',
+    button: 'Send feedback',
   },
   workspace: {
     strategyGroupAriaLabel: 'PDF processing strategy',
@@ -207,7 +208,7 @@ export const en = {
     limitsMid2:
       ' in both the page and the PDF worker. Browser CSP cannot block WebRTC STUN UDP probes or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable dependency set with zero ',
     limitsSuffix:
-      ' usage. The only external link is the optional Pro feedback form, which opens in a new tab.',
+      ' usage. The only external link is the optional feedback form, which opens in a new tab.',
     appWorkerCspHeading: 'App & Worker HTTP CSP (/*)',
     swCspHeading: 'Service Worker HTTP CSP (/sw.js only)',
     done: 'Done',
@@ -215,7 +216,7 @@ export const en = {
   errors: {
     empty_file: 'This file is empty (0 bytes). Choose a non-empty PDF, JPEG, PNG, or WebP file.',
     file_too_large: (sizeFormatted: string, maxMb: number) =>
-      `This file is ${sizeFormatted}, which exceeds the ${maxMb} MB Free-tier limit.`,
+      `This file is ${sizeFormatted}, which exceeds the ${maxMb} MB browser memory limit.`,
     image_too_large: (
       widthFormatted: string,
       heightFormatted: string,
@@ -229,7 +230,7 @@ export const en = {
     pdf_encrypted:
       'This PDF needs a password to open. Save an unlocked copy first, then try again.',
     pdf_too_many_pages: (pageCount: number, maxPages: number) =>
-      `This PDF has ${pageCount} pages. The Free version supports PDFs up to ${maxPages} pages.`,
+      `This PDF has ${pageCount} pages. Browser processing supports PDFs up to ${maxPages} pages.`,
     pdf_visible_annotations:
       'This PDF has form fields, signatures or markup that scrubbing would erase. Use Flatten Pages mode instead.',
     pdf_hidden_layers:
@@ -239,7 +240,7 @@ export const en = {
       'Could not decode this image in your browser. Choose a standard JPEG, PNG, or WebP file.',
     verification_failed: 'Output verification failed strict allowlist checks. Download blocked.',
     multiFileDrop: (count: number) =>
-      `You dropped ${count} files. The Free version processes 1 file at a time — please select a single photo or PDF.`,
+      `You dropped ${count} files. ZeroRedact processes 1 file at a time — please select a single photo or PDF.`,
     samplePhotoFailed: 'Could not generate sample photo.',
     samplePdfFailed: 'Could not generate sample PDF.',
     unexpectedProcessError: 'An unexpected error occurred while scrubbing and verifying this file.',
