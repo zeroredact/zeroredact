@@ -64,17 +64,24 @@ test.describe('mobile layout and touch', () => {
     // Real touch gestures can only be synthesised through Chromium's DevTools protocol.
     if (browserName !== 'chromium') return
     const cdp = await page.context().newCDPSession(page)
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: Array<{ x: number; y: number }>,
+    ) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points })
     const swipe = async (from: { x: number; y: number }, dx: number, dy: number) => {
-      await cdp.send('Input.synthesizeScrollGesture', {
-        ...from,
-        xDistance: dx,
-        yDistance: dy,
-        gestureSourceType: 'touch',
-        speed: 2000,
-      })
+      const steps = 10
+      await touch('touchStart', [from])
+      for (let i = 1; i <= steps; i++) {
+        await touch('touchMove', [{ x: from.x + (dx * i) / steps, y: from.y + (dy * i) / steps }])
+      }
+      await touch('touchEnd', [])
     }
     const centre = async () => {
       await viewport.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+      await page.evaluate(
+        () =>
+          new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
+      )
       const box = (await viewport.boundingBox())!
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }
@@ -88,8 +95,6 @@ test.describe('mobile layout and touch', () => {
     await page.getByTestId('tool-draw-btn').tap()
     await page.getByTestId('zoom-fit-btn').tap()
     const start = await centre()
-    const touch = (type: string, points: Array<{ x: number; y: number }>) =>
-      cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: points })
     await touch('touchStart', [start])
     await touch('touchMove', [{ x: start.x + 80, y: start.y + 50 }])
     await touch('touchEnd', [])
