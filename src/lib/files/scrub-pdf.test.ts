@@ -1,8 +1,8 @@
-import { PDFDocument, PDFName } from 'pdf-lib'
+import { PDFDocument, PDFName, PDFString } from 'pdf-lib'
 import { describe, expect, it } from 'vitest'
 import { inspectPdf } from './inspect-pdf'
-import { PdfProcessError, scrubPdf } from './scrub-pdf'
-import { PLANTED, buildDirtyPdf, buildEncryptedPdf, buildJpeg } from './test-fixtures'
+import { PdfProcessError, isEncryptedPdfBytes, scrubPdf } from './scrub-pdf'
+import { PLANTED, buildDirtyPdf, buildEncryptedPdf, buildJpeg, pdfFromText } from './test-fixtures'
 
 const latin1 = (bytes: Uint8Array) => Buffer.from(bytes).toString('latin1')
 
@@ -118,5 +118,116 @@ describe('scrubPdf', () => {
 
     const again = await scrubPdf(a.bytes)
     expect(inspectPdf(again.bytes)).toEqual({ ok: true })
+  })
+
+  it('detects direct /Encrypt << ... >> dicts and ignores /Encrypt inside stream bodies or literal strings', async () => {
+    const encrypted = await buildEncryptedPdf()
+    expect(isEncryptedPdfBytes(encrypted)).toBe(true)
+
+    const directEncrypt = pdfFromText(
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n',
+    )
+    const directText = latin1(directEncrypt).replace(
+      '/Root 1 0 R',
+      '/Root 1 0 R /Encrypt << /Filter /Standard /V 2 >>',
+    )
+    expect(isEncryptedPdfBytes(new Uint8Array(Buffer.from(directText, 'latin1')))).toBe(true)
+
+    const streamBody = 'BT /F1 12 Tf (/Encrypt 1 0 R) Tj ET\n/Encrypt 1 0 R'
+    const benignStreamPdf = pdfFromText(
+      `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n3 0 obj\n<< /Length ${streamBody.length} >>\nstream\n${streamBody}\nendstream\nendobj\n`,
+    )
+    expect(isEncryptedPdfBytes(benignStreamPdf)).toBe(false)
+
+    const benignStringPdf = pdfFromText(
+      '1 0 obj\n<< /Type /Catalog /Note (/Encrypt 1 0 R) >>\nendobj\n',
+    )
+    expect(isEncryptedPdfBytes(benignStringPdf)).toBe(false)
+  })
+
+  it('fails closed on inline/nested /OC inside /Resources and strips nested /OPI, /Filespec, and /EF keys', async () => {
+    const docLayer = await PDFDocument.create({ updateMetadata: false })
+    const layeredPage = docLayer.addPage([200, 150])
+    layeredPage.node.set(
+      PDFName.of('Resources'),
+      docLayer.context.obj({
+        Properties: { MC0: { OC: { Type: 'OCG', Name: 'NestedLayer' } } },
+      }),
+    )
+    const layeredBytes = new Uint8Array(await docLayer.save({ useObjectStreams: false }))
+    await expect(scrubPdf(layeredBytes)).rejects.toMatchObject({
+      name: 'PdfProcessError',
+      reason: 'pdf_hidden_layers',
+    })
+
+    const docNested = await PDFDocument.create({ updateMetadata: false })
+    const p = docNested.addPage([200, 150])
+    p.node.set(
+      PDFName.of('Resources'),
+      docNested.context.obj({
+        Properties: {
+          P0: {
+            OPI: { F: '/Users/secret/nested.tif' },
+            Measure: { Subtype: 'RL' },
+            Filespec: { EF: { F: PDFString.of('nested.bin') }, FFilter: 'FlateDecode' },
+          },
+        },
+      }),
+    )
+    const nestedBytes = new Uint8Array(await docNested.save({ useObjectStreams: false }))
+    const scrubbed = await scrubPdf(nestedBytes)
+    expect(inspectPdf(scrubbed.bytes)).toEqual({ ok: true })
+    const outText = latin1(scrubbed.bytes)
+    expect(outText).not.toContain('/OPI')
+    expect(outText).not.toContain('/Measure')
+    expect(outText).not.toContain('/Filespec')
+    expect(outText).not.toContain('/EF')
+    expect(outText).not.toContain('/FFilter')
+  })
+
+  it('fails closed on non-Image streams with unsupported filters or corrupt deflate, while allowing /Subtype /Image FlateDecode', async () => {
+    // Unsupported filter on a page content stream -> fail closed
+    const docBadFilter = await PDFDocument.create({ updateMetadata: false })
+    const p1 = docBadFilter.addPage([200, 150])
+    const badContentRef = docBadFilter.context.register(
+      docBadFilter.context.stream('q Q', { Filter: 'ASCII85Decode' }),
+    )
+    p1.node.set(PDFName.of('Contents'), badContentRef)
+    const badFilterBytes = new Uint8Array(await docBadFilter.save({ useObjectStreams: false }))
+    await expect(scrubPdf(badFilterBytes)).rejects.toMatchObject({
+      name: 'PdfProcessError',
+      reason: 'pdf_unreadable',
+    })
+
+    // Corrupt FlateDecode on a page content stream -> fail closed
+    const docBadFlate = await PDFDocument.create({ updateMetadata: false })
+    const p2 = docBadFlate.addPage([200, 150])
+    const corruptStreamRef = docBadFlate.context.register(
+      docBadFlate.context.stream(new Uint8Array([0xff, 0x00, 0xde, 0xad]), {
+        Filter: 'FlateDecode',
+      }),
+    )
+    p2.node.set(PDFName.of('Contents'), corruptStreamRef)
+    const badFlateBytes = new Uint8Array(await docBadFlate.save({ useObjectStreams: false }))
+    await expect(scrubPdf(badFlateBytes)).rejects.toMatchObject({
+      name: 'PdfProcessError',
+      reason: 'pdf_unreadable',
+    })
+
+    // Raster image stream (`/Subtype /Image /Filter /FlateDecode`) -> skipped & passes
+    const docImg = await PDFDocument.create({ updateMetadata: false })
+    const p3 = docImg.addPage([200, 150])
+    const pngImg = await docImg.embedPng(
+      new Uint8Array([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0,
+        0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde, 0, 0, 0, 12, 0x49, 0x44, 0x41,
+        0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd,
+        0x8d, 0xb0, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+      ]),
+    )
+    p3.drawImage(pngImg, { x: 0, y: 0, width: 10, height: 10 })
+    const imgBytes = new Uint8Array(await docImg.save({ useObjectStreams: false }))
+    const scrubbedImg = await scrubPdf(imgBytes)
+    expect(inspectPdf(scrubbedImg.bytes)).toEqual({ ok: true })
   })
 })

@@ -257,7 +257,7 @@ function buildSyntheticWebp(
   const body = [
     ...ascii('WEBP'),
     ...extraChunks.flatMap(([t, d]) => riffChunk(t, d)),
-    ...riffChunk('VP8 ', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ...riffChunk('VP8 ', [0, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0]),
   ]
   return new Uint8Array([...ascii('RIFF'), ...le32(body.length), ...body, ...trailing])
 }
@@ -525,5 +525,47 @@ describe('parse-image-meta', () => {
     expect(formatExifTimestamp('2026:11:14 09:42:18')).toBe('2026-11-14 09:42:18')
     expect(formatExifTimestamp('2026:03:01')).toBe('2026-03-01')
     expect(formatExifTimestamp('custom timestamp')).toBe('custom timestamp')
+  })
+
+  it('reports JFIF thumbnails/extra bytes and oversized APP14 Adobe segments', async () => {
+    const jfifThumb = jpegSegment(0xe0, [
+      ...ascii('JFIF\0'),
+      1,
+      1,
+      0,
+      0,
+      1,
+      0,
+      1,
+      1,
+      1,
+      0xde,
+      0xad,
+      0xbe,
+    ])
+    const adobeOversized = jpegSegment(0xee, [...ascii('Adobe'), 0, 100, 0, 0, 0, 0, 0, 0x01, 0x02])
+    const jpeg = new Uint8Array([
+      0xff,
+      0xd8,
+      ...jfifThumb,
+      ...adobeOversized,
+      ...jpegSegment(0xc0, [8, ...be16(1), ...be16(1), 1, 1, 0x11, 0]),
+      ...jpegSegment(0xda, [1, 1, 0, 0, 0x3f, 0]),
+      0x12,
+      0xff,
+      0xd9,
+    ])
+
+    const res = await parseImageMetadata(jpeg, 'image/jpeg')
+    expect(res.rawInspection).toEqual({ ok: false, reason: 'metadata', detail: 'jfif thumbnail' })
+    expect(res.fields.find((f) => f.id === 'jpeg.jfif.thumb.0')).toMatchObject({
+      category: 'embedded',
+      label: 'JFIF Embedded Thumbnail',
+      sensitive: true,
+    })
+    expect(res.fields.find((f) => f.id === 'jpeg.app14.1')).toMatchObject({
+      category: 'other',
+      label: 'JPEG APP14 Segment',
+    })
   })
 })

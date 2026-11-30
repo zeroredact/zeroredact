@@ -124,8 +124,9 @@
             invisible OCR text, and text left under black rectangles drawn in a PDF viewer.
           </li>
           <li>
-            <strong>Output checks.</strong> Every exported JPEG and PDF is re-parsed and checked
-            against a strict allowlist before download.
+            <strong>Output checks.</strong> Exported JPEGs and flattened or redacted PDFs are
+            re-parsed against a strict container allowlist, and metadata-scrubbed PDFs pass
+            structural and forbidden-metadata checks before download.
           </li>
         </ul>
 

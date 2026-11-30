@@ -56,6 +56,7 @@ export interface RedactWorkspaceProps {
   bytes: Uint8Array
   mime: SupportedMime
   pageCount: number
+  pdfHandle?: PdfHandle | null
   hasTextLayer?: boolean
   pdfContentRisks?: PdfContentRisk[]
   flattenPdf: boolean
@@ -80,6 +81,7 @@ export function RedactWorkspace({
   bytes,
   mime,
   pageCount,
+  pdfHandle,
   hasTextLayer,
   pdfContentRisks = [],
   flattenPdf,
@@ -106,6 +108,7 @@ export function RedactWorkspace({
   const pdfRef = useRef<PdfHandle | null>(null)
 
   const [renderStatus, setRenderStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [pageRenderError, setPageRenderError] = useState(false)
   const [page, setPage] = useState(0)
   const [zoom, setZoom] = useState<ZoomSetting>('fit')
   const [selectedBoxIdx, setSelectedBoxIdx] = useState<number | null>(null)
@@ -130,6 +133,12 @@ export function RedactWorkspace({
     [onRedactionsChange, redactions],
   )
 
+  const goToPage = useCallback((nextPage: number) => {
+    setPage(nextPage)
+    setPageRenderError(false)
+    setSelectedBoxIdx(null)
+  }, [])
+
   // History spans all pages, so move to the page being changed: a box must never disappear
   // unseen from a page the user believes is redacted.
   const handleUndo = useCallback(() => {
@@ -138,28 +147,38 @@ export function RedactWorkspace({
     const changed = Array.from({ length: pageCount }, (_, i) => i).filter(
       (i) => JSON.stringify(redactions[i] ?? []) !== JSON.stringify(previous[i] ?? []),
     )
-    if (changed.length > 0 && !changed.includes(page)) setPage(changed[0]!)
+    if (changed.length > 0 && !changed.includes(page)) {
+      goToPage(changed[0]!)
+    } else {
+      setSelectedBoxIdx(null)
+    }
     setHistory(history.slice(0, -1))
     onRedactionsChange(previous)
-    setSelectedBoxIdx(null)
-  }, [history, onRedactionsChange, page, pageCount, redactions])
+  }, [goToPage, history, onRedactionsChange, page, pageCount, redactions])
 
   // Open PDF handle OR decode single photo once directly onto the preview canvas, immediately
   // closing the full-resolution ImageBitmap so large photos never stay resident in RAM.
   useEffect(() => {
     let cancelled = false
     const initialCanvasEl = canvasRef.current
+    let ownedHandle: PdfHandle | null = null
 
     void (async () => {
       try {
         if (isPdf) {
-          const handle = await openPdf(bytes)
-          if (cancelled) {
-            await handle.destroy()
-            return
+          if (pdfHandle) {
+            pdfRef.current = pdfHandle
+            setRenderStatus('ready')
+          } else {
+            const handle = await openPdf(bytes)
+            if (cancelled) {
+              await handle.destroy()
+              return
+            }
+            ownedHandle = handle
+            pdfRef.current = handle
+            setRenderStatus('ready')
           }
-          pdfRef.current = handle
-          setRenderStatus('ready')
         } else {
           const canvas = canvasRef.current
           if (!canvas) throw new Error('Canvas unavailable')
@@ -189,16 +208,15 @@ export function RedactWorkspace({
 
     return () => {
       cancelled = true
-      const pdfHandle = pdfRef.current
       pdfRef.current = null
-      if (pdfHandle) void pdfHandle.destroy()
+      if (ownedHandle) void ownedHandle.destroy()
 
       if (initialCanvasEl) {
         initialCanvasEl.width = 0
         initialCanvasEl.height = 0
       }
     }
-  }, [bytes, file, isPdf])
+  }, [bytes, file, isPdf, pdfHandle])
 
   // Render active 0-based PDF page onto preview canvas when `page` changes.
   useEffect(() => {
@@ -211,10 +229,11 @@ export function RedactWorkspace({
       try {
         const rendered = await pdfRef.current!.renderPage(page, PREVIEW_MAX_SIDE, canvas)
         if (!cancelled) {
+          setPageRenderError(false)
           setCanvasAspect({ width: rendered.canvas.width, height: rendered.canvas.height })
         }
       } catch {
-        if (!cancelled) setRenderStatus('error')
+        if (!cancelled) setPageRenderError(true)
       }
     })()
 
@@ -242,6 +261,7 @@ export function RedactWorkspace({
   // Keyboard shortcuts: Cmd/Ctrl+Z for undo; Delete/Backspace to remove selected box.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
       const target = e.target as HTMLElement | null
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return
 
@@ -304,7 +324,7 @@ export function RedactWorkspace({
   // Keep whatever was in the middle of the preview in the middle after a zoom change.
   const changeZoom = (level: ZoomSetting) => {
     const el = viewportRef.current
-    if (el && level !== zoom) {
+    if (el && level !== zoom && el.scrollWidth > 0 && el.scrollHeight > 0) {
       zoomAnchorRef.current = {
         x: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth,
         y: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight,
@@ -600,10 +620,7 @@ export function RedactWorkspace({
                   data-testid="prev-page-btn"
                   disabled={renderStatus !== 'ready' || page === 0}
                   aria-label={m.workspace.prevPageAriaLabel}
-                  onClick={() => {
-                    setPage((p) => Math.max(0, p - 1))
-                    setSelectedBoxIdx(null)
-                  }}
+                  onClick={() => goToPage(Math.max(0, page - 1))}
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{m.workspace.prevPage}</span>
@@ -619,10 +636,7 @@ export function RedactWorkspace({
                   data-testid="next-page-btn"
                   disabled={renderStatus !== 'ready' || page >= pageCount - 1}
                   aria-label={m.workspace.nextPageAriaLabel}
-                  onClick={() => {
-                    setPage((p) => Math.min(pageCount - 1, p + 1))
-                    setSelectedBoxIdx(null)
-                  }}
+                  onClick={() => goToPage(Math.min(pageCount - 1, page + 1))}
                 >
                   <span>{m.workspace.nextPage}</span>
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -708,10 +722,7 @@ export function RedactWorkspace({
                 <button
                   key={idx}
                   type="button"
-                  onClick={() => {
-                    setPage(idx)
-                    setSelectedBoxIdx(null)
-                  }}
+                  onClick={() => goToPage(idx)}
                   className={cn(
                     'pointer-coarse:min-h-11 pointer-coarse:min-w-11 inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
                     active
@@ -745,7 +756,7 @@ export function RedactWorkspace({
           </div>
         )}
 
-        {renderStatus === 'error' && (
+        {(renderStatus === 'error' || pageRenderError) && (
           <div
             role="alert"
             className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger-subtle p-4 text-sm text-danger"
@@ -772,7 +783,7 @@ export function RedactWorkspace({
           className={cn(
             'flex max-h-[540px] overflow-auto rounded-xl border border-line bg-subtle p-4',
             panning ? 'cursor-grabbing select-none' : panMode && 'cursor-grab',
-            renderStatus !== 'ready' && 'hidden',
+            (renderStatus !== 'ready' || pageRenderError) && 'hidden',
           )}
         >
           <div
@@ -810,7 +821,7 @@ export function RedactWorkspace({
                 const selected = idx === selectedBoxIdx
                 return (
                   <div
-                    key={`${idx}-${box.x}-${box.y}-${box.w}-${box.h}`}
+                    key={idx}
                     style={boxStyle(box)}
                     className={cn(
                       'absolute bg-black transition-shadow',
@@ -856,7 +867,7 @@ export function RedactWorkspace({
         </div>
 
         {/* Accessible Box List & Hints */}
-        {renderStatus === 'ready' && (
+        {renderStatus === 'ready' && !pageRenderError && (
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span>{m.workspace.boxesOnPage(pageBoxes.length, page + 1)}</span>

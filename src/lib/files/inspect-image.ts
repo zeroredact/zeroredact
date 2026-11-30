@@ -95,8 +95,7 @@ function readWebpDimensions(b: Uint8Array): ImageDimensions | null {
         const height = view.getUint16(dataStart + 8, true) & 0x3fff
         return width > 0 && height > 0 ? { width, height } : null
       }
-      // Synthetic minimal VP8 test chunks without bitstream keyframe tag fall back to safe nominal 1x1
-      return { width: 1, height: 1 }
+      return null
     }
     if (type === 'VP8L' && size >= 5) {
       if (b[dataStart] === 0x2f) {
@@ -105,7 +104,7 @@ function readWebpDimensions(b: Uint8Array): ImageDimensions | null {
         const height = ((bits >>> 14) & 0x3fff) + 1
         return width > 0 && height > 0 ? { width, height } : null
       }
-      return { width: 1, height: 1 }
+      return null
     }
 
     i = dataStart + size + (size % 2)
@@ -137,13 +136,22 @@ export const JPEG_SOF = new Set([
   0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
 ])
 
-/** Shared APPn allowlist predicate used by both `inspectImage` and `stripJpegMetadata`. */
+/** Shared APPn allowlist predicate used by `inspectImage`, `stripJpegMetadata`, and `parseImageMetadata`. */
 export function jpegAppSegment(marker: number, payload: Uint8Array): InspectResult {
   const label = ascii(payload, 0, Math.min(payload.length, 12))
-  // Allow only plain JFIF (never JFXX thumbnails), ICC color profile, and Adobe color-transform marker.
-  if (marker === 0xe0 && label.startsWith('JFIF\0')) return ok
+  // Allow only plain 14-byte JFIF with 0x0 thumbnails (never JFXX or embedded JFIF thumbnails),
+  // ICC color profile, and fixed 12-byte Adobe color-transform marker.
+  if (marker === 0xe0 && label.startsWith('JFIF\0')) {
+    if (payload.length === 14 && payload[12] === 0 && payload[13] === 0) return ok
+    if (payload.length > 14 && (payload[12] !== 0 || payload[13] !== 0)) {
+      return metadata('jfif thumbnail')
+    }
+    return metadata('app0')
+  }
   if (marker === 0xe2 && label.startsWith('ICC_PROFILE\0')) return ok
-  if (marker === 0xee && label.startsWith('Adobe')) return ok
+  if (marker === 0xee && label.startsWith('Adobe')) {
+    return payload.length === 12 ? ok : metadata('app14')
+  }
   if (marker === 0xe1) return metadata(label.startsWith('Exif') ? 'exif' : 'xmp')
   if (marker === 0xed) return metadata('iptc')
   return metadata(`app${marker - 0xe0}`)
@@ -196,7 +204,7 @@ function inspectJpeg(b: Uint8Array): InspectResult {
 
 // Static single-frame pixel/color chunks only (APNG `acTL`/`fcTL`/`fdAT` rejected so uninspected
 // secondary animation frames can never pass standalone verification).
-const PNG_ALLOWED = new Set([
+export const PNG_ALLOWED = new Set([
   'IHDR',
   'PLTE',
   'IDAT',
@@ -237,7 +245,7 @@ function inspectPng(b: Uint8Array): InspectResult {
 // --- WebP ----------------------------------------------------------------------------------------
 
 // Static single-frame chunks only (`ANIM`/`ANMF` multi-frame animation rejected).
-const WEBP_ALLOWED = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ICCP'])
+export const WEBP_ALLOWED = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ICCP'])
 
 function inspectWebp(b: Uint8Array): InspectResult {
   if (b.length < 12 || ascii(b, 0, 4) !== 'RIFF' || ascii(b, 8, 12) !== 'WEBP') {

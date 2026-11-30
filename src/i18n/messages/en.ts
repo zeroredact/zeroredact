@@ -35,13 +35,13 @@ export const en = {
       cspBodyMiddleCode: ' blocks ',
       cspFetchCode: 'fetch',
       cspBodyAfterCode:
-        ', XHR, and WebSockets in both the page and PDF worker—no backend, no analytics, and zero WebRTC. Only an optional feedback link.',
+        ', XHR, and WebSockets in both the page and PDF worker—no backend, no analytics, and zero WebRTC. Only optional links to GitHub and feedback.',
       pixelTitle: 'Nothing Left Underneath',
       pixelBody:
         'Flatten or redact PDFs into image-only documents—destroying hidden layers, cropped margins, OCR text, and text under existing black boxes.',
       byteTitle: 'Verified Clean Before Download',
       byteBody:
-        'Every exported JPEG and PDF—including embedded images—is re-parsed against a strict binary allowlist before download unlocks.',
+        'Exported JPEGs and flattened/redacted PDFs are re-parsed against a strict container allowlist—and metadata-only PDFs pass structural and forbidden-metadata checks—before download unlocks.',
     },
   },
   dropzone: {
@@ -66,6 +66,11 @@ export const en = {
       'Tell us what is missing for your workflow, or if you want to embed ZeroRedact in your own app.',
     note: 'Opens a short form on tally.so in a new tab. Files are never sent.',
     button: 'Send feedback',
+  },
+  footer: {
+    copyright: '© 2026 Gabriel Viau',
+    license: 'GNU AGPL v3.0',
+    sourceRepo: 'Source code on GitHub',
   },
   workspace: {
     strategyGroupAriaLabel: 'PDF processing strategy',
@@ -146,7 +151,7 @@ export const en = {
       `${removed} ${removed === 1 ? 'item' : 'items'} removed → ${remaining} remaining`,
     afterTitle: 'Before vs. After Privacy Proof',
     afterDesc:
-      'Output bytes passed both container allowlist inspection and metadata re-parsing before download was enabled.',
+      'Output bytes passed verification (strict container allowlist for images and flattened/redacted PDFs; structural and forbidden-metadata checks for scrubbed PDFs) and metadata re-parsing before download was enabled.',
     downloadFilenameLabel: 'Download Filename',
     sizeChangeLabel: 'Size Change',
     pdfRevisionsLabel: 'PDF Revisions',
@@ -208,9 +213,10 @@ export const en = {
     limitsMid2:
       ' in both the page and the PDF worker. Browser CSP cannot block WebRTC STUN UDP probes or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable dependency set with zero ',
     limitsSuffix:
-      ' usage. The only external link is the optional feedback form, which opens in a new tab.',
+      ' usage. The only external links are the GitHub source repository and the optional feedback form—both open in a new tab with no referrer and load zero resources into the app.',
     appWorkerCspHeading: 'App & Worker HTTP CSP (/*)',
     swCspHeading: 'Service Worker HTTP CSP (/sw.js only)',
+    sourceRepoLink: 'Inspect source on GitHub',
     done: 'Done',
   },
   errors: {

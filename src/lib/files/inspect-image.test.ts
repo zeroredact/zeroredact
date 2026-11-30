@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { inspectImage, readImageDimensions, sniffMime } from './inspect-image'
-import { buildJpeg, buildPdf, buildPng, buildWebp, exifWithGps } from './test-fixtures'
+import { buildJpeg, buildPdf, buildPng, buildWebp, exifWithGps, jpegSegment } from './test-fixtures'
 
 const reason = (r: ReturnType<typeof inspectImage>) => (r.ok ? 'ok' : `${r.reason}:${r.detail}`)
 
@@ -41,14 +41,111 @@ describe('sniffMime & readImageDimensions', () => {
     const vp8xPayload = [0, 0, 0, 0, 0xff, 0x0e, 0x00, 0x6f, 0x08, 0x00]
     const vp8xWebp = buildWebp([['VP8X', vp8xPayload]])
     expect(readImageDimensions(vp8xWebp, 'image/webp')).toEqual({ width: 3840, height: 2160 })
+
+    // Valid VP8L lossless WebP header (320 x 240)
+    const vp8lBits = (320 - 1) | ((240 - 1) << 14)
+    const vp8lChunk = [
+      0x52,
+      0x49,
+      0x46,
+      0x46, // RIFF
+      25,
+      0,
+      0,
+      0,
+      0x57,
+      0x45,
+      0x42,
+      0x50, // WEBP
+      0x56,
+      0x50,
+      0x38,
+      0x4c, // VP8L
+      13,
+      0,
+      0,
+      0,
+      0x2f,
+      vp8lBits & 0xff,
+      (vp8lBits >>> 8) & 0xff,
+      (vp8lBits >>> 16) & 0xff,
+      (vp8lBits >>> 24) & 0xff,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+    ]
+    expect(readImageDimensions(new Uint8Array(vp8lChunk), 'image/webp')).toEqual({
+      width: 320,
+      height: 240,
+    })
+
+    // Malformed VP8 / VP8L headers missing bitstream sync bytes fail closed with null
+    const badVp8 = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20, 10, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0,
+    ])
+    expect(readImageDimensions(badVp8, 'image/webp')).toBeNull()
+
+    const badVp8l = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 18, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c, 5, 0, 0,
+      0, 0x00, 0, 0, 0, 0, 0,
+    ])
+    expect(readImageDimensions(badVp8l, 'image/webp')).toBeNull()
   })
 })
 
 describe('inspectImage: JPEG', () => {
-  it('accepts a clean JPEG with or without JFIF and with ICC color profile', () => {
+  it('accepts a clean JPEG with or without JFIF, with ICC color profile, or 12-byte Adobe APP14', () => {
     expect(inspectImage(buildJpeg(), 'image/jpeg')).toEqual({ ok: true })
     expect(inspectImage(buildJpeg({ jfif: false }), 'image/jpeg')).toEqual({ ok: true })
     expect(inspectImage(buildJpeg({ icc: true }), 'image/jpeg')).toEqual({ ok: true })
+
+    const base = buildJpeg({ jfif: false })
+    const adobe12 = jpegSegment(0xee, [0x41, 0x64, 0x6f, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 0])
+    const withAdobe = new Uint8Array([...base.subarray(0, 2), ...adobe12, ...base.subarray(2)])
+    expect(inspectImage(withAdobe, 'image/jpeg')).toEqual({ ok: true })
+  })
+
+  it('rejects JFIF with thumbnails or trailing bytes and oversized APP14 Adobe segments', () => {
+    const base = buildJpeg({ jfif: false })
+    const jfifThumb = jpegSegment(
+      0xe0,
+      [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0xff, 0x00, 0xaa],
+    )
+    const withJfifThumb = new Uint8Array([
+      ...base.subarray(0, 2),
+      ...jfifThumb,
+      ...base.subarray(2),
+    ])
+    expect(reason(inspectImage(withJfifThumb, 'image/jpeg'))).toBe('metadata:jfif thumbnail')
+
+    const jfifExtra = jpegSegment(
+      0xe0,
+      [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xde, 0xad],
+    )
+    const withJfifExtra = new Uint8Array([
+      ...base.subarray(0, 2),
+      ...jfifExtra,
+      ...base.subarray(2),
+    ])
+    expect(reason(inspectImage(withJfifExtra, 'image/jpeg'))).toBe('metadata:app0')
+
+    const adobeOversized = jpegSegment(
+      0xee,
+      [0x41, 0x64, 0x6f, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 0, 0x42, 0x43],
+    )
+    const withOversizedAdobe = new Uint8Array([
+      ...base.subarray(0, 2),
+      ...adobeOversized,
+      ...base.subarray(2),
+    ])
+    expect(reason(inspectImage(withOversizedAdobe, 'image/jpeg'))).toBe('metadata:app14')
   })
 
   it('rejects Exif with GPS', () => {

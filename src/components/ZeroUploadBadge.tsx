@@ -1,6 +1,14 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, CheckCircle2, Plane, ShieldCheck, WifiOff, X } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  Plane,
+  ShieldCheck,
+  WifiOff,
+  X,
+} from 'lucide-react'
 import { Button } from '~/components/ui/button'
 import { useI18n } from '~/i18n/context'
 import {
@@ -11,6 +19,10 @@ import {
   type SwStatus,
 } from '~/lib/pwa'
 
+const SOURCE_REPO_URL = 'https://github.com/GabrielViau/zero-redact'
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export function ZeroUploadBadge() {
   const { m } = useI18n()
   const [swStatus, setSwStatus] = useState<SwStatus>(() => getSwStatus())
@@ -19,6 +31,10 @@ export function ZeroUploadBadge() {
   )
   const [open, setOpen] = useState(false)
   const dialogTitleId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const wasOpenRef = useRef(false)
 
   useEffect(() => {
     const unsub = subscribeSwStatus(setSwStatus)
@@ -34,9 +50,48 @@ export function ZeroUploadBadge() {
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false
+        triggerRef.current?.focus()
+      }
+      return
+    }
+
+    wasOpenRef.current = true
+    ;(closeButtonRef.current ?? dialogRef.current)?.focus()
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setOpen(false)
+        return
+      }
+      if (e.key !== 'Tab') return
+
+      const dialog = dialogRef.current
+      if (!dialog) return
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0)
+      if (focusables.length === 0) {
+        e.preventDefault()
+        dialog.focus()
+        return
+      }
+
+      const first = focusables[0]!
+      const last = focusables[focusables.length - 1]!
+      const active = document.activeElement as HTMLElement | null
+      if (e.shiftKey) {
+        if (!active || active === first || !dialog.contains(active)) {
+          e.preventDefault()
+          last.focus()
+        }
+      } else if (!active || active === last || !dialog.contains(active)) {
+        e.preventDefault()
+        first.focus()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -52,6 +107,7 @@ export function ZeroUploadBadge() {
   return (
     <>
       <button
+        ref={triggerRef}
         type="button"
         data-testid="zero-upload-badge"
         aria-haspopup="dialog"
@@ -84,10 +140,12 @@ export function ZeroUploadBadge() {
             }}
           >
             <div
+              ref={dialogRef}
               role="dialog"
               aria-modal="true"
               aria-labelledby={dialogTitleId}
-              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-line bg-surface p-6 shadow-card"
+              tabIndex={-1}
+              className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-line bg-surface p-6 shadow-card focus:outline-none"
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -99,14 +157,15 @@ export function ZeroUploadBadge() {
                     {m.modal.title}
                   </h2>
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={m.modal.closeAriaLabel}
-                  onClick={() => setOpen(false)}
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
+                <Button asChild variant="ghost" size="sm">
+                  <button
+                    ref={closeButtonRef}
+                    type="button"
+                    aria-label={m.modal.closeAriaLabel}
+                    onClick={() => setOpen(false)}
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 </Button>
               </div>
 
@@ -185,7 +244,17 @@ export function ZeroUploadBadge() {
                 </div>
               </div>
 
-              <div className="mt-5 flex justify-end">
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+                <a
+                  data-testid="modal-source-repo-link"
+                  href={SOURCE_REPO_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-accent-ink underline underline-offset-2 hover:text-ink"
+                >
+                  <span>{m.modal.sourceRepoLink}</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
                 <Button type="button" onClick={() => setOpen(false)}>
                   {m.modal.done}
                 </Button>

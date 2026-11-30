@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countPdfRevisions, hasPdfTextLayer, inspectPdf } from './inspect-pdf'
+import { countPdfRevisions, hasPdfTextLayer, inspectPdf, splitPdfStreams } from './inspect-pdf'
 import { scrubPdf } from './scrub-pdf'
 import { buildDirtyPdf, buildJpeg, pdfFromText } from './test-fixtures'
 
@@ -26,8 +26,15 @@ describe('inspectPdf', () => {
     'OpenAction',
     'AA',
     'Launch',
+    'SubmitForm',
+    'GoToR',
+    'GoToE',
     'EmbeddedFile',
     'EmbeddedFiles',
+    'Filespec',
+    'EF',
+    'FFilter',
+    'FDecodeParms',
     'RichMedia',
     'XFA',
     'AcroForm',
@@ -137,5 +144,25 @@ describe('inspectPdf', () => {
       `${page}4 0 obj\n<< /Length ${inlineJpegStream.length} >>\nstream\n${inlineJpegStream}\nendstream\nendobj\n`,
     )
     expect(reason(inspectPdf(inlinePdf))).toBe('metadata:inline image')
+  })
+
+  it('splitPdfStreams preserves comments, %%EOF, literal strings, hex strings, and stream bodies across slices', () => {
+    const raw =
+      '%PDF-1.4\n' +
+      '% comment with /Author (unclosed\n' +
+      '1 0 obj\n<< /Type /Catalog /Note (nested (parens) and \\) escaped) /Hex <4142> >>\nendobj\n' +
+      '2 0 obj\n<< /Length 5 >>\nstream\nhello\nendstream\nendobj\n' +
+      'trailer\n<< /Root 1 0 R >>\nstartxref\n0\n%%EOF\n'
+    const parts = splitPdfStreams(raw)
+    expect(parts).not.toBeNull()
+    expect(parts!.streams).toHaveLength(1)
+    expect(parts!.streams[0]!.dict).toBe('<< /Length 5 >>')
+    expect(raw.slice(parts!.streams[0]!.start, parts!.streams[0]!.end)).toBe('hello')
+    const joined = parts!.segments.join('\n')
+    expect(joined).toContain('/Note ()')
+    expect(joined).toContain('/Hex <>')
+    expect(joined).toContain('%%EOF')
+    expect(joined).not.toContain('comment with /Author')
+    expect(joined).not.toContain('hello')
   })
 })

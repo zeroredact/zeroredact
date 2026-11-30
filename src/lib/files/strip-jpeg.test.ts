@@ -2,7 +2,7 @@ import { createSampleDirtyPhoto } from './sample-files'
 import { describe, expect, it } from 'vitest'
 import { inspectImage } from './inspect-image'
 import { stripJpegMetadata } from './strip-jpeg'
-import { buildJpeg } from './test-fixtures'
+import { buildJpeg, jpegSegment } from './test-fixtures'
 
 describe('stripJpegMetadata', () => {
   it('removes Exif (with GPS), XMP, IPTC, comments, and trailing bytes so inspectImage passes', () => {
@@ -28,6 +28,35 @@ describe('stripJpegMetadata', () => {
     const dirty = buildJpeg({ exif: true, icc: true })
     const result = stripJpegMetadata(dirty)!
     expect(Buffer.from(result).equals(Buffer.from(clean))).toBe(true)
+  })
+
+  it('strips JFIF thumbnails/trailing bytes and oversized APP14 Adobe segments', () => {
+    const base = buildJpeg({ jfif: false })
+    const jfifThumb = jpegSegment(
+      0xe0,
+      [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 1, 1, 0xde, 0xad, 0xbe],
+    )
+    const jfifExtra = jpegSegment(
+      0xe0,
+      [0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0x01, 0x02],
+    )
+    const adobeOversized = jpegSegment(
+      0xee,
+      [0x41, 0x64, 0x6f, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 0, 0x99],
+    )
+    const dirty = new Uint8Array([
+      ...base.subarray(0, 2),
+      ...jfifThumb,
+      ...jfifExtra,
+      ...adobeOversized,
+      ...base.subarray(2),
+    ])
+
+    expect(inspectImage(dirty, 'image/jpeg').ok).toBe(false)
+    const stripped = stripJpegMetadata(dirty)!
+    expect(stripped).not.toBeNull()
+    expect(inspectImage(stripped, 'image/jpeg')).toEqual({ ok: true })
+    expect(Buffer.from(stripped).equals(Buffer.from(base))).toBe(true)
   })
 
   it('returns null on malformed or scanless JPEGs', () => {

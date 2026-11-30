@@ -361,16 +361,29 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
       }
     }
 
-    for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
-      const dict =
-        object instanceof PDFStream ? object.dict : object instanceof PDFDict ? object : undefined
-      if (!dict) continue
+    const seenDirect = new Set<unknown>()
+    const walkDirectDicts = (node: unknown, visit: (d: PdfDictType) => void) => {
+      if (!node || typeof node !== 'object' || seenDirect.has(node)) return
+      seenDirect.add(node)
+      if (node instanceof PDFDict) {
+        visit(node)
+        for (const [, val] of node.entries()) {
+          walkDirectDicts(val, visit)
+        }
+      } else if (node instanceof PDFArray) {
+        for (const item of node.asArray()) {
+          walkDirectDicts(item, visit)
+        }
+      }
+    }
 
+    const inspectDict = (dict: PdfDictType) => {
       const decodedKeys = new Set<string>()
       for (const [k] of dict.entries()) decodedKeys.add(k.decodeText())
 
       const typeName = dict.lookupMaybe(PDFName.of('Type'), PDFName)?.decodeText()
       const subtypeName = dict.lookupMaybe(PDFName.of('Subtype'), PDFName)?.decodeText()
+      const actionType = dict.lookupMaybe(PDFName.of('S'), PDFName)?.decodeText()
 
       if (
         decodedKeys.has('OCProperties') ||
@@ -453,15 +466,31 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
       if (subtypeName === 'JavaScript' || decodedKeys.has('JS') || decodedKeys.has('JavaScript')) {
         inspectActionDict(dict, 'Document')
       }
-      if (subtypeName === 'Launch' || decodedKeys.has('Launch')) {
+      if (subtypeName === 'Launch' || actionType === 'Launch' || decodedKeys.has('Launch')) {
         scriptFindings.add('Launch action (/Launch)')
+      }
+      if (
+        actionType === 'SubmitForm' ||
+        actionType === 'GoToR' ||
+        actionType === 'GoToE' ||
+        decodedKeys.has('SubmitForm') ||
+        decodedKeys.has('GoToR') ||
+        decodedKeys.has('GoToE')
+      ) {
+        inspectActionDict(dict, 'Document')
       }
 
       if (decodedKeys.has('AcroForm')) sawAcroForm = true
       if (decodedKeys.has('XFA')) sawXfa = true
 
-      if (decodedKeys.has('EmbeddedFiles')) sawEmbeddedFilesTree = true
-      if (typeName === 'Filespec' || decodedKeys.has('EF')) {
+      if (
+        decodedKeys.has('EmbeddedFiles') ||
+        decodedKeys.has('FFilter') ||
+        decodedKeys.has('FDecodeParms')
+      ) {
+        sawEmbeddedFilesTree = true
+      }
+      if (typeName === 'Filespec' || decodedKeys.has('EF') || decodedKeys.has('Filespec')) {
         const fileName =
           decodeTextObj(dict.get(PDFName.of('UF'))) ?? decodeTextObj(dict.get(PDFName.of('F')))
         if (fileName) attachmentNames.add(fileName)
@@ -470,8 +499,18 @@ export async function parsePdfMetadata(bytes: Uint8Array): Promise<PdfMetadataPa
       if (typeName === 'EmbeddedFile' || subtypeName === 'EmbeddedFile') {
         sawEmbeddedFilesTree = true
       }
+    }
+
+    for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
+      const dict =
+        object instanceof PDFStream ? object.dict : object instanceof PDFDict ? object : undefined
+      if (!dict) continue
+
+      walkDirectDicts(dict, inspectDict)
 
       if (object instanceof PDFRawStream) {
+        const typeName = dict.lookupMaybe(PDFName.of('Type'), PDFName)?.decodeText()
+        const subtypeName = dict.lookupMaybe(PDFName.of('Subtype'), PDFName)?.decodeText()
         const filterObj = dict.lookup(PDFName.of('Filter'))
         const filterNames =
           filterObj instanceof PDFName
