@@ -51,3 +51,14 @@ pnpm build        # Production static build + content-hashed SW manifest
 pnpm preview      # Serve dist/ with public/_headers HTTP CSP applied
 pnpm test:e2e     # Playwright Chromium E2E suite against HTTP-CSP preview server
 ```
+
+## Licensing
+
+ZeroRedact is dual-licensed:
+
+- **Open Source (GNU AGPL v3.0):** Available under the [GNU Affero General Public License v3.0](./LICENSE). You are free to inspect, run, modify, and self-host the code under AGPL-3.0 terms; if you distribute modified versions or offer them over a network, you must make your complete corresponding source code available under the AGPL-3.0.
+- **Commercial License:** If you want to embed ZeroRedact's redaction, scrubbing, or upload-verification engine inside a closed-source product or internal workflow without AGPL-3.0 copyleft obligations, a commercial license is available—reach out via the [feedback & SDK form](https://tally.so/r/OQG5vp).
+
+### Contributions
+
+To preserve the ability to offer both AGPL-3.0 and commercial licenses, external contributions require a Contributor License Agreement (CLA) granting the project copyright holder permission to relicense contributed changes. Please open an issue before submitting a large pull request.
