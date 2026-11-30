@@ -74,6 +74,8 @@ test.describe('mobile layout and touch', () => {
       for (let i = 1; i <= steps; i++) {
         await touch('touchMove', [{ x: from.x + (dx * i) / steps, y: from.y + (dy * i) / steps }])
       }
+      // Pause briefly before lifting so Chromium doesn't launch a momentum fling that swallows the next tap.
+      await page.waitForTimeout(80)
       await touch('touchEnd', [])
     }
     const centre = async () => {
@@ -93,6 +95,7 @@ test.describe('mobile layout and touch', () => {
     await expect(banner).toContainText('0 boxes')
 
     await page.getByTestId('tool-draw-btn').tap()
+    await expect(canvas).toHaveCSS('touch-action', 'pinch-zoom')
     await page.getByTestId('zoom-fit-btn').tap()
     const start = await centre()
     await touch('touchStart', [start])
