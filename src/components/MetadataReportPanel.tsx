@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Camera,
@@ -57,6 +57,15 @@ export function MetadataReportPanel({
 }: MetadataReportPanelProps) {
   const { locale, m } = useI18n()
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   const sensitiveCount = before.fields.filter((f) => f.sensitive).length
   const isPdf = before.mime === 'application/pdf'
@@ -65,8 +74,14 @@ export function MetadataReportPanel({
   const copySha = async (sha: string) => {
     try {
       await navigator.clipboard.writeText(sha)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopied(false)
+      }, 1800)
     } catch {
       // Ignore clipboard permission restrictions in headless contexts.
     }
@@ -121,7 +136,7 @@ export function MetadataReportPanel({
                   {formatByteSize(report.before.byteLength, locale)} →{' '}
                   {formatByteSize(report.after.byteLength, locale)}{' '}
                   <span className="text-muted">
-                    ({report.byteDelta >= 0 ? '+' : ''}
+                    ({report.byteDelta > 0 ? '+' : report.byteDelta < 0 ? '-' : ''}
                     {formatByteSize(Math.abs(report.byteDelta), locale)})
                   </span>
                 </dd>

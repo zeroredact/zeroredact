@@ -4,6 +4,7 @@ import type {
   MetadataField,
   SupportedImageMime,
 } from '~/types/files'
+import { JPEG_SOF, PNG_ALLOWED, WEBP_ALLOWED, jpegAppSegment } from '~/lib/files/inspect-image'
 
 export interface ParseImageMetadataOptions {
   /** Overrides `MetadataField.source` on every emitted field (e.g. `"Embedded JPEG #1"`). */
@@ -126,10 +127,12 @@ export function parseXmpPacket(
     }
   }
 
+  const scanXml = xml.length > 256 * 1024 ? xml.slice(0, 256 * 1024) : xml
+
   const fields: MetadataField[] = []
 
   // Extract dc:creator (either nested <rdf:li> items or direct text / attribute)
-  const creatorBlock = /<dc:creator\b[^>]*>([\s\S]*?)<\/dc:creator>/i.exec(xml)
+  const creatorBlock = /<dc:creator\b[^>]*>([\s\S]*?)<\/dc:creator>/i.exec(scanXml)
   let creatorValue = ''
   if (creatorBlock?.[1]) {
     const liMatches = [...creatorBlock[1].matchAll(/<rdf:li\b[^>]*>([\s\S]*?)<\/rdf:li>/gi)]
@@ -142,7 +145,7 @@ export function parseXmpPacket(
       creatorValue = cleanText(decodeXmlEntities(creatorBlock[1].replace(/<[^>]+>/g, '')))
     }
   } else {
-    const creatorAttr = /\bdc:creator="([^"]+)"/i.exec(xml)
+    const creatorAttr = /\bdc:creator="([^"]+)"/i.exec(scanXml)
     if (creatorAttr?.[1]) creatorValue = cleanText(decodeXmlEntities(creatorAttr[1]))
   }
 
@@ -158,8 +161,8 @@ export function parseXmpPacket(
   }
 
   // Extract xmp:CreatorTool
-  const toolElem = /<xmp:CreatorTool\b[^>]*>([\s\S]*?)<\/xmp:CreatorTool>/i.exec(xml)
-  const toolAttr = /\bxmp:CreatorTool="([^"]+)"/i.exec(xml)
+  const toolElem = /<xmp:CreatorTool\b[^>]*>([\s\S]*?)<\/xmp:CreatorTool>/i.exec(scanXml)
+  const toolAttr = /\bxmp:CreatorTool="([^"]+)"/i.exec(scanXml)
   const toolValue = cleanText(decodeXmlEntities(toolElem?.[1] ?? toolAttr?.[1] ?? ''))
   if (toolValue) {
     fields.push({
@@ -774,10 +777,6 @@ function parseIptcApp13(
 
 // --- JPEG Container Scanner -------------------------------------------------------------------------------
 
-const JPEG_SOF = new Set([
-  0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf,
-])
-
 function parseJpegMetadata(
   b: Uint8Array,
   options: ParseImageMetadataOptions = {},
@@ -842,13 +841,9 @@ function parseJpegMetadata(
     i += segLength
 
     if (marker >= 0xe0 && marker <= 0xef) {
-      const label = asciiSlice(payload, 0, Math.min(payload.byteLength, 32))
-      const isAllowed =
-        (marker === 0xe0 && label.startsWith('JFIF\0')) ||
-        (marker === 0xe2 && label.startsWith('ICC_PROFILE\0')) ||
-        (marker === 0xee && label.startsWith('Adobe'))
-
-      if (!isAllowed) {
+      const appCheck = jpegAppSegment(marker, payload)
+      if (!appCheck.ok) {
+        const label = asciiSlice(payload, 0, Math.min(payload.byteLength, 32))
         const segIdx = appSegmentCount++
         if (marker === 0xe1 && label.startsWith('Exif')) {
           recordDirty('exif')
@@ -888,9 +883,19 @@ function parseJpegMetadata(
               idPrefix: segIdx === 0 ? prefix : `${prefix}s${segIdx}.`,
             }),
           )
+        } else if (marker === 0xe0 && label.startsWith('JFIF\0')) {
+          recordDirty(appCheck.detail)
+          fields.push({
+            id: `${prefix}jpeg.jfif.thumb.${segIdx}`,
+            category: 'embedded',
+            label: 'JFIF Embedded Thumbnail',
+            value: `${payload.byteLength} bytes`,
+            source: options.sourceOverride ?? 'JPEG APP0',
+            sensitive: true,
+          })
         } else {
           const appNum = marker - 0xe0
-          recordDirty(`app${appNum}`)
+          recordDirty(appCheck.detail)
           const isJfxx = marker === 0xe0 && label.startsWith('JFXX\0')
           fields.push({
             id: `${prefix}jpeg.app${appNum}.${segIdx}`,
@@ -936,22 +941,6 @@ function parseJpegMetadata(
 // --- PNG Container Scanner --------------------------------------------------------------------------------
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
-const PNG_ALLOWED = new Set([
-  'IHDR',
-  'PLTE',
-  'IDAT',
-  'IEND',
-  'tRNS',
-  'gAMA',
-  'cHRM',
-  'sRGB',
-  'iCCP',
-  'sBIT',
-  'bKGD',
-  'hIST',
-  'pHYs',
-  'sPLT',
-])
 
 function classifyPngTextKeyword(keyword: string): {
   category: MetadataCategory
@@ -1187,8 +1176,6 @@ async function parsePngMetadata(
 }
 
 // --- WebP Container Scanner -------------------------------------------------------------------------------
-
-const WEBP_ALLOWED = new Set(['VP8 ', 'VP8L', 'VP8X', 'ALPH', 'ICCP'])
 
 function parseWebpMetadata(
   b: Uint8Array,

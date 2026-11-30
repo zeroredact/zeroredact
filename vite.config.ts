@@ -18,8 +18,9 @@ interface HeaderRule {
 }
 
 /**
- * Parses Cloudflare Pages / Netlify `_headers` rules, including `! Header-Name` detach directives
- * so `/sw.js` can replace `/*`'s `Content-Security-Policy` instead of intersecting with it.
+ * Parses `_headers` rules, including Cloudflare Pages `! Header-Name` detach directives (Netlify
+ * does not support `!` header detachment) so `/sw.js` can replace `/*`'s `Content-Security-Policy`
+ * instead of intersecting with it.
  */
 export function parseHeadersFile(source: string): HeaderRule[] {
   const rules: HeaderRule[] = []
@@ -93,7 +94,10 @@ const CRAWLER_ONLY_FILES = ['og-image.png', 'robots.txt', 'sitemap.xml', 'llms.t
 function collectDistFiles(dir: string, prefix = ''): Array<{ url: string; fullPath: string }> {
   const results: Array<{ url: string; fullPath: string }> = []
   for (const entry of readdirSync(dir)) {
-    if (['_headers', 'sw.js', ...CRAWLER_ONLY_FILES].includes(entry) || entry.endsWith('.map')) {
+    if (
+      ['_headers', 'sw.js', 'OFL.txt', ...CRAWLER_ONLY_FILES].includes(entry) ||
+      entry.endsWith('.map')
+    ) {
       continue
     }
     const full = join(dir, entry)

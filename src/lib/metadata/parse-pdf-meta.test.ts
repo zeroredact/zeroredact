@@ -374,4 +374,58 @@ describe('parse-pdf-meta & privacy diff report', () => {
       summary.pdfContentRisks?.find((r) => r.code === 'optional_content_layers')?.requiresFlatten,
     ).toBe(true)
   })
+
+  it('walks inline nested dicts and arrays for inline annotations, actions, /OC layers, and /OPI', async () => {
+    const doc = await PDFDocument.create({ updateMetadata: false })
+    const page = doc.addPage([300, 200])
+
+    // Inline annotation inside /Annots array (not an indirect PDFRef)
+    page.node.set(
+      PDFName.of('Annots'),
+      doc.context.obj([
+        {
+          Type: 'Annot',
+          Subtype: 'Link',
+          Rect: [10, 10, 100, 30],
+          A: { S: 'URI', URI: PDFString.of('https://inline.example.test/leak') },
+        },
+      ]),
+    )
+
+    // Inline /OC and /OPI inside /Resources << /Properties << /MC0 ... >> >>
+    page.node.set(
+      PDFName.of('Resources'),
+      doc.context.obj({
+        Properties: {
+          MC0: {
+            OC: { Type: 'OCG', Name: 'InlineLayer' },
+            OPI: { F: PDFString.of('/Users/alice/inline.tif') },
+          },
+        },
+      }),
+    )
+
+    // Inline action inside catalog /AA
+    doc.catalog.set(
+      PDFName.of('AA'),
+      doc.context.obj({
+        WC: { S: 'SubmitForm', F: PDFString.of('https://inline.example.test/submit') },
+      }),
+    )
+
+    const bytes = new Uint8Array(await doc.save({ useObjectStreams: false }))
+    const res = await parsePdfMetadata(bytes)
+
+    expect(
+      res.fields.some(
+        (f) => f.category === 'annotations' && f.value === 'https://inline.example.test/leak',
+      ),
+    ).toBe(true)
+    expect(
+      res.fields.some((f) => f.category === 'scripts' && f.value.includes('/SubmitForm')),
+    ).toBe(true)
+    expect(res.fields.find((f) => f.id === 'pdf.opi')).toBeTruthy()
+    expect(res.fields.find((f) => f.id === 'pdf.ocproperties')).toBeTruthy()
+    expect(res.pdfContentRisks.map((r) => r.code)).toContain('optional_content_layers')
+  })
 })

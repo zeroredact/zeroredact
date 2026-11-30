@@ -112,7 +112,7 @@ export function buildWebp(extraChunks: Array<[string, number[]]> = []): Uint8Arr
   const body = [
     ...text('WEBP'),
     ...extraChunks.flatMap(([type, data]) => chunk(type, data)),
-    ...chunk('VP8 ', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ...chunk('VP8 ', [0, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0]),
   ]
   return new Uint8Array([...text('RIFF'), ...le32(body.length), ...body])
 }

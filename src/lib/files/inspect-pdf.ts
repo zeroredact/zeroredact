@@ -24,8 +24,15 @@ export const FORBIDDEN_NAMES = new Set([
   'OpenAction',
   'AA',
   'Launch',
+  'SubmitForm',
+  'GoToR',
+  'GoToE',
   'EmbeddedFile',
   'EmbeddedFiles',
+  'Filespec',
+  'EF',
+  'FFilter',
+  'FDecodeParms',
   'RichMedia',
   'XFA',
   'AcroForm',
@@ -117,15 +124,21 @@ export function splitPdfStreams(text: string): {
   const streams: PdfStreamBody[] = []
   const len = text.length
 
-  let segChars: string[] = []
+  let segParts: string[] = []
+  let chunkStart = 0
   const dictStack: number[] = []
   let lastClosedDictStart = -1
   let lastClosedDictEnd = -1
   let i = 0
 
+  const pushPendingSlice = (end: number) => {
+    if (end > chunkStart) segParts.push(text.slice(chunkStart, end))
+  }
+
   const flushSegment = () => {
-    segments.push(segChars.join(''))
-    segChars = []
+    pushPendingSlice(i)
+    segments.push(segParts.join(''))
+    segParts = []
   }
 
   while (i < len) {
@@ -135,23 +148,25 @@ export function splitPdfStreams(text: string): {
     if (ch === 0x25 /* % */) {
       // Preserve `%%EOF` token outside comments for structural EOF counting
       if (text.startsWith('%%EOF', i)) {
-        segChars.push('%%EOF')
         i += 5
         continue
       }
-      segChars.push(' ')
+      pushPendingSlice(i)
+      segParts.push(' ')
       i++
       while (i < len) {
         const c = text.charCodeAt(i)
         if (c === 0x0a || c === 0x0d) break
         i++
       }
+      chunkStart = i
       continue
     }
 
     // 2. PDF literal string: `(...)` with `\` escapes and nested balanced parens
     if (ch === 0x28 /* ( */) {
-      segChars.push('()')
+      pushPendingSlice(i)
+      segParts.push('()')
       i++
       let depth = 1
       while (i < len && depth > 0) {
@@ -165,37 +180,43 @@ export function splitPdfStreams(text: string): {
         i++
       }
       if (depth !== 0) return null
+      chunkStart = i
       continue
     }
 
     // 3. Dictionary `<<` vs hex string `<...>`
     if (ch === 0x3c /* < */) {
+      pushPendingSlice(i)
       if (i + 1 < len && text.charCodeAt(i + 1) === 0x3c) {
-        dictStack.push(segChars.length)
-        segChars.push('<<')
+        dictStack.push(segParts.length)
+        segParts.push('<<')
         i += 2
+        chunkStart = i
         continue
       }
       // Hex string `<...>`
-      segChars.push('<>')
+      segParts.push('<>')
       i++
       while (i < len && text.charCodeAt(i) !== 0x3e /* > */) {
         i++
       }
       if (i >= len) return null
       i++ // consume '>'
+      chunkStart = i
       continue
     }
 
     // 4. Dictionary close `>>`
     if (ch === 0x3e /* > */ && i + 1 < len && text.charCodeAt(i + 1) === 0x3e) {
+      pushPendingSlice(i)
       const startIdx = dictStack.pop()
-      segChars.push('>>')
+      segParts.push('>>')
       if (startIdx !== undefined && dictStack.length === 0) {
         lastClosedDictStart = startIdx
-        lastClosedDictEnd = segChars.length
+        lastClosedDictEnd = segParts.length
       }
       i += 2
+      chunkStart = i
 
       // Check whether `>>` (at top dictionary level) is followed by optional whitespace/comments + `stream`
       if (dictStack.length === 0 && lastClosedDictStart !== -1) {
@@ -224,7 +245,7 @@ export function splitPdfStreams(text: string): {
           else if (text.charCodeAt(look + 6) === 0x0a) bodyStart = look + 7
 
           if (bodyStart !== -1) {
-            const rawDict = segChars.slice(lastClosedDictStart, lastClosedDictEnd).join('')
+            const rawDict = segParts.slice(lastClosedDictStart, lastClosedDictEnd).join('')
             const decodedDict = decodeAllPdfNamesInText(rawDict)
             flushSegment()
             lastClosedDictStart = -1
@@ -266,6 +287,7 @@ export function splitPdfStreams(text: string): {
 
             streams.push({ dict: rawDict, start: bodyStart, end })
             i = endstreamPos + 9
+            chunkStart = i
             continue
           }
         }
@@ -273,7 +295,6 @@ export function splitPdfStreams(text: string): {
       continue
     }
 
-    segChars.push(text[i]!)
     i++
   }
 

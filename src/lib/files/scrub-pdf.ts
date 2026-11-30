@@ -2,7 +2,7 @@ import type { PDFDict as PdfDictType, PDFDocument as PdfDocument, PDFRef } from 
 import { FREE_MAX_PDF_PAGES } from '~/types/files'
 import { inflateZlibBounded } from '~/lib/metadata/parse-image-meta'
 import { loadPdfLib } from './browser-libs'
-import { decodePdfName, hasPdfTextLayer, inspectPdf } from './inspect-pdf'
+import { decodePdfName, hasPdfTextLayer, inspectPdf, splitPdfStreams } from './inspect-pdf'
 import { stripJpegMetadata } from './strip-jpeg'
 
 // Metadata-only PDF scrubber (used when 0 redaction boxes are drawn and `flattenPdf` is false).
@@ -31,6 +31,10 @@ const STRIP_KEYS = new Set([
   'StructTreeRoot',
   'StructParents',
   'SpiderInfo',
+  'Filespec',
+  'EF',
+  'FFilter',
+  'FDecodeParms',
 ])
 
 const LAYER_KEYS = new Set(['OCProperties', 'OC', 'OCGs'])
@@ -74,7 +78,13 @@ const latin1 = new TextDecoder('latin1')
  * only a permissions password: viewers open them freely, but `pdf-lib` cannot decrypt them.
  */
 export function isEncryptedPdfBytes(bytes: Uint8Array): boolean {
-  return /(?:trailer|<<)[\s\S]{0,4096}\/Encrypt\s+\d+\s+\d+\s+R/.test(latin1.decode(bytes))
+  const text = latin1.decode(bytes)
+  if (!text.includes('/Encrypt')) return false
+  const outside = splitPdfStreams(text)?.segments.join('\n') ?? text
+  const decoded = outside.includes('#')
+    ? outside.replace(/\/([^\s()<>[\]{}/%]*)/g, (_, b: string) => `/${decodePdfName(b)}`)
+    : outside
+  return /\/Encrypt\s*(?:\d+\s+\d+\s+R|<<)/.test(decoded)
 }
 
 // Annotations whose removal does not change what the page says: links, comment pop-ups and
@@ -104,11 +114,46 @@ export function hasVisibleAnnotations(
   })
 }
 
-function dictHasLayerKeys(dict: PdfDictType): boolean {
-  for (const [key] of dict.entries()) {
-    if (LAYER_KEYS.has(key.decodeText())) return true
+function walkDicts(
+  root: unknown,
+  visit: (dict: PdfDictType) => void,
+  seen: Set<unknown>,
+  pdfLib: Pick<typeof import('pdf-lib'), 'PDFDict' | 'PDFArray'>,
+): void {
+  if (!root || typeof root !== 'object' || seen.has(root)) return
+  seen.add(root)
+  if (root instanceof pdfLib.PDFDict) {
+    visit(root)
+    for (const [, val] of root.entries()) {
+      walkDicts(val, visit, seen, pdfLib)
+    }
+  } else if (root instanceof pdfLib.PDFArray) {
+    for (const item of root.asArray()) {
+      walkDicts(item, visit, seen, pdfLib)
+    }
   }
-  return false
+}
+
+function dictHasLayerKeys(
+  dict: PdfDictType,
+  pdfLib: Pick<typeof import('pdf-lib'), 'PDFDict' | 'PDFArray'>,
+): boolean {
+  let found = false
+  walkDicts(
+    dict,
+    (d) => {
+      if (found) return
+      for (const [key] of d.entries()) {
+        if (LAYER_KEYS.has(key.decodeText())) {
+          found = true
+          return
+        }
+      }
+    },
+    new Set(),
+    pdfLib,
+  )
+  return found
 }
 
 export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
@@ -160,7 +205,7 @@ export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
 
   // Fail closed if optional content layers exist: stripping `/OCProperties` while keeping page
   // content streams causes PDF viewers to show layers that were switched off!
-  if (dictHasLayerKeys(source.catalog)) {
+  if (dictHasLayerKeys(source.catalog, pdfLib)) {
     throw new PdfProcessError(
       'pdf_hidden_layers',
       'This PDF contains optional content layers (/OCProperties). Stripping metadata alone would make switched-off layers visible — use Flatten Pages mode instead.',
@@ -168,7 +213,7 @@ export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
   }
   for (const [, obj] of source.context.enumerateIndirectObjects()) {
     const dict = obj instanceof PDFStream ? obj.dict : obj instanceof PDFDict ? obj : undefined
-    if (dict && dictHasLayerKeys(dict)) {
+    if (dict && dictHasLayerKeys(dict, pdfLib)) {
       throw new PdfProcessError(
         'pdf_hidden_layers',
         'This PDF contains optional content layers (/OC). Stripping metadata alone would make switched-off layers visible — use Flatten Pages mode instead.',
@@ -181,27 +226,56 @@ export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
     const copied = await out.copyPages(source, source.getPageIndices())
     for (const page of copied) out.addPage(page)
 
+    const contentStreamRefs = new Set<string>()
+    for (const page of out.getPages()) {
+      const contents = page.node.get(PDFName.of('Contents'))
+      if (contents instanceof PDFRef) {
+        const resolved = out.context.lookup(contents)
+        if (resolved instanceof PDFArray) {
+          for (const item of resolved.asArray()) {
+            if (item instanceof PDFRef) contentStreamRefs.add(item.tag)
+          }
+        } else {
+          contentStreamRefs.add(contents.tag)
+        }
+      } else if (contents instanceof PDFArray) {
+        for (const item of contents.asArray()) {
+          if (item instanceof PDFRef) contentStreamRefs.add(item.tag)
+        }
+      }
+    }
+
     const replacements: Array<[PDFRef, Uint8Array<ArrayBuffer>]> = []
+    const visitedOut = new Set<unknown>()
     for (const [ref, object] of out.context.enumerateIndirectObjects()) {
       const dict =
         object instanceof PDFStream ? object.dict : object instanceof PDFDict ? object : undefined
       if (!dict) continue
 
-      if (dictHasLayerKeys(dict)) {
-        throw new PdfProcessError(
-          'pdf_hidden_layers',
-          'This PDF contains optional content layers (/OC). Use Flatten Pages mode instead.',
-        )
-      }
+      walkDicts(
+        dict,
+        (d) => {
+          for (const [keyName] of d.entries()) {
+            if (LAYER_KEYS.has(keyName.decodeText())) {
+              throw new PdfProcessError(
+                'pdf_hidden_layers',
+                'This PDF contains optional content layers (/OC). Use Flatten Pages mode instead.',
+              )
+            }
+          }
 
-      // Delete forbidden keys matching decoded PDF names (catches `#XX` hex-escaped dictionary keys)
-      const keysToDelete: ReturnType<typeof PDFName.of>[] = []
-      for (const [keyName] of dict.entries()) {
-        if (STRIP_KEYS.has(keyName.decodeText())) {
-          keysToDelete.push(keyName)
-        }
-      }
-      for (const keyName of keysToDelete) dict.delete(keyName)
+          // Delete forbidden keys matching decoded PDF names (catches `#XX` hex-escaped dictionary keys)
+          const keysToDelete: ReturnType<typeof PDFName.of>[] = []
+          for (const [keyName] of d.entries()) {
+            if (STRIP_KEYS.has(keyName.decodeText())) {
+              keysToDelete.push(keyName)
+            }
+          }
+          for (const keyName of keysToDelete) d.delete(keyName)
+        },
+        visitedOut,
+        pdfLib,
+      )
 
       if (object instanceof PDFRawStream) {
         const filter = dict.lookup(PDFName.of('Filter'))
@@ -243,15 +317,31 @@ export async function scrubPdf(bytes: Uint8Array): Promise<ScrubPdfOutput> {
           }
           if (cleaned.length !== original.length) replacements.push([ref, cleaned])
         } else {
-          // Inspect uncompressed or Flate-compressed content streams for inline JPEG/JPX images (`BI ... /DCT ... ID`)
-          const raw = object.getContents()
-          const decodedStreamBytes =
-            names.length === 1 && (names[0] === 'FlateDecode' || names[0] === 'Fl')
+          const subtype = dict.lookup(PDFName.of('Subtype'))
+          const isFormStream = subtype instanceof PDFName && subtype.decodeText() === 'Form'
+          const isContentOrForm = contentStreamRefs.has(ref.tag) || isFormStream
+          if (isContentOrForm) {
+            // Inspect uncompressed or Flate-compressed page content streams and Form XObjects
+            // for inline JPEG/JPX images (`BI ... /DCT ... ID`); skip non-content streams such as
+            // raster `/Subtype /Image` streams or large embedded font programs (`/FontFile2`).
+            const isSingleFlate =
+              names.length === 1 && (names[0] === 'FlateDecode' || names[0] === 'Fl')
+            if (names.length > 0 && !isSingleFlate) {
+              throw new PdfProcessError(
+                'pdf_unreadable',
+                'This PDF contains compressed content streams that cannot be safely inspected in scrub-only mode. Use Flatten Pages mode instead.',
+              )
+            }
+            const raw = object.getContents()
+            const decodedStreamBytes = isSingleFlate
               ? await inflateZlibBounded(raw, 512 * 1024)
-              : names.length === 0
-                ? raw
-                : null
-          if (decodedStreamBytes) {
+              : raw
+            if (!decodedStreamBytes) {
+              throw new PdfProcessError(
+                'pdf_unreadable',
+                'This PDF contains compressed content streams that cannot be safely inspected in scrub-only mode. Use Flatten Pages mode instead.',
+              )
+            }
             const streamText = latin1
               .decode(decodedStreamBytes)
               .replace(/\/([^\s()<>[\]{}/%]*)/g, (_, b: string) => `/${decodePdfName(b)}`)

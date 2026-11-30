@@ -19,6 +19,7 @@ import {
   openPdf,
   processFile,
   validateInputBytes,
+  type PdfHandle,
 } from '~/lib/files'
 import { buildPrivacyReport, extractBeforeMetadata } from '~/lib/metadata'
 import {
@@ -45,6 +46,7 @@ interface LoadedDocument {
   mime: SupportedMime
   pageCount: number
   before: BeforeMetadataSummary
+  pdfHandle: PdfHandle | null
 }
 
 type UiError =
@@ -122,9 +124,25 @@ export function App() {
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
   const [staleOutput, setStaleOutput] = useState(false)
 
-  // Keep refs to active byte buffers so reset/replace can zero sensitive plaintext in JS heap.
+  // Keep refs to active byte buffers and PDF handle so reset/replace/unmount can release them cleanly.
   const docBytesRef = useRef<Uint8Array | null>(null)
   const outBytesRef = useRef<Uint8Array | null>(null)
+  const pdfHandleRef = useRef<PdfHandle | null>(null)
+  const mountedRef = useRef(true)
+
+  const destroyActivePdfHandle = useCallback(() => {
+    const active = pdfHandleRef.current
+    pdfHandleRef.current = null
+    if (active) void active.destroy()
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      destroyActivePdfHandle()
+    }
+  }, [destroyActivePdfHandle])
 
   useEffect(() => {
     document.title = m.common.appTitle
@@ -164,6 +182,7 @@ export function App() {
   }, [])
 
   const resetAll = useCallback(() => {
+    destroyActivePdfHandle()
     clearOutputUrl()
     zeroActiveBuffers()
     setDoc(null)
@@ -175,12 +194,15 @@ export function App() {
     setPrivacyReport(null)
     setStaleOutput(false)
     setUiError(null)
-  }, [clearOutputUrl, zeroActiveBuffers])
+  }, [clearOutputUrl, destroyActivePdfHandle, zeroActiveBuffers])
 
   const loadSingleFile = useCallback(
     async (file: File) => {
       setBusyLoading(true)
       setUiError(null)
+
+      let bytes: Uint8Array | null = null
+      let pdfHandle: PdfHandle | null = null
 
       try {
         if (file.size === 0) {
@@ -196,7 +218,7 @@ export function App() {
           return
         }
 
-        const bytes = new Uint8Array(await file.arrayBuffer())
+        bytes = new Uint8Array(await file.arrayBuffer())
         // Validates magic bytes AND checks image header dimensions BEFORE any pixel decode!
         const validated = validateInputBytes(bytes)
         if (!validated.ok) {
@@ -212,7 +234,6 @@ export function App() {
 
         let pageCount = 1
         if (mime === 'application/pdf') {
-          let pdfHandle: Awaited<ReturnType<typeof openPdf>> | null = null
           try {
             pdfHandle = await openPdf(bytes)
             pageCount = pdfHandle.pageCount
@@ -225,11 +246,11 @@ export function App() {
               setUiError({ kind: 'process', reason: 'pdf_unreadable' })
             }
             return
-          } finally {
-            if (pdfHandle) await pdfHandle.destroy()
           }
 
           if (pageCount > FREE_MAX_PDF_PAGES) {
+            await pdfHandle.destroy()
+            pdfHandle = null
             bytes.fill(0)
             setUiError({
               kind: 'process',
@@ -241,15 +262,25 @@ export function App() {
         }
 
         const rawInspection = isImageMime(mime) ? inspectImage(bytes, mime) : inspectPdf(bytes)
-        const before = await extractBeforeMetadata(bytes, {
+        const extractedBefore = await extractBeforeMetadata(bytes, {
           mime,
           fileName: file.name,
           rawInspection,
         })
+        if (!mountedRef.current) {
+          if (pdfHandle) await pdfHandle.destroy()
+          bytes.fill(0)
+          return
+        }
+        // pdf.js can count pages in encrypted files; the metadata parser cannot.
+        const before: BeforeMetadataSummary =
+          mime === 'application/pdf' ? { ...extractedBefore, pageCount } : extractedBefore
 
         // Auto-select Flatten Pages mode whenever PDF has hidden content risks (layers, crops, OCR, masks).
         const hasRisks = (before.pdfContentRisks?.length ?? 0) > 0
 
+        destroyActivePdfHandle()
+        pdfHandleRef.current = pdfHandle
         clearOutputUrl()
         zeroActiveBuffers()
         setProcessedOutput(null)
@@ -262,17 +293,21 @@ export function App() {
         setDoc((prev) => ({
           loadId: (prev?.loadId ?? 0) + 1,
           file,
-          bytes,
+          bytes: bytes!,
           mime,
-          // pdf.js can count pages in encrypted files; the metadata parser cannot.
-          pageCount: mime === 'application/pdf' ? pageCount : before.pageCount,
+          pageCount: before.pageCount,
           before,
+          pdfHandle,
         }))
+      } catch {
+        if (pdfHandle) void pdfHandle.destroy()
+        if (bytes) bytes.fill(0)
+        setUiError({ kind: 'simple', key: 'unexpectedProcessError' })
       } finally {
         setBusyLoading(false)
       }
     },
-    [clearOutputUrl, zeroActiveBuffers],
+    [clearOutputUrl, destroyActivePdfHandle, zeroActiveBuffers],
   )
 
   const handleFilesSelected = useCallback(
@@ -558,6 +593,7 @@ export function App() {
                   bytes={doc.bytes}
                   mime={doc.mime}
                   pageCount={doc.pageCount}
+                  pdfHandle={doc.pdfHandle}
                   hasTextLayer={doc.before.hasTextLayer}
                   pdfContentRisks={doc.before.pdfContentRisks}
                   flattenPdf={flattenPdf}
@@ -591,6 +627,22 @@ export function App() {
         )}
 
         <ProFeedback />
+
+        <footer className="mx-auto mt-6 flex max-w-3xl flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-line pt-4 text-xs text-muted">
+          <span>{m.footer.copyright}</span>
+          <span aria-hidden="true">·</span>
+          <span>{m.footer.license}</span>
+          <span aria-hidden="true">·</span>
+          <a
+            data-testid="source-repo-link"
+            href="https://github.com/GabrielViau/zero-redact"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-2 transition-colors hover:text-ink"
+          >
+            {m.footer.sourceRepo}
+          </a>
+        </footer>
       </main>
     </div>
   )

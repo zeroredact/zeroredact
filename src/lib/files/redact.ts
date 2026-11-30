@@ -4,8 +4,9 @@ import { MIN_BOX, type Box, type Redactions } from '~/types/files'
 // full-resolution pixel-burn step. All page keys in `Redactions` are 0-based.
 
 /**
- * Safety margin (in output pixels) added around burned `#000` boxes prior to lossy JPEG encoding
- * so 8x8 / 16x16 `4:2:0` DCT chroma subsampling never bleeds adjacent glyph strokes across borders.
+ * Safety margin (in output pixels) added around each box when overwriting pixels inside the box
+ * with `#000` before JPEG encoding, guarding against subpixel rounding and canvas
+ * resampling/antialiasing at box edges.
  */
 export const JPEG_REDACT_PAD_PX = 2
 
