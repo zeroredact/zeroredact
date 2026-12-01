@@ -1,6 +1,6 @@
 # Individual Contributor License Agreement (CLA)
 
-Thank you for your interest in contributing to **ZeroRedact** (`https://github.com/GabrielViau/zero-redact`), copyright holder **Gabriel Viau** ("Maintainer").
+Thank you for your interest in contributing to **ZeroRedact** (`https://github.com/zeroredact/zeroredact`), copyright holder **Gabriel Viau** ("Maintainer").
 
 This Individual Contributor License Agreement ("Agreement") clarifies the intellectual property rights granted with Contributions from any person or entity to ZeroRedact, enabling ZeroRedact to remain available under the GNU Affero General Public License v3.0 (AGPL-3.0) as well as commercial licensing terms.
 

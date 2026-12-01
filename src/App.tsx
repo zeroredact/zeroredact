@@ -635,7 +635,7 @@ export function App() {
           <span aria-hidden="true">·</span>
           <a
             data-testid="source-repo-link"
-            href="https://github.com/GabrielViau/zero-redact"
+            href="https://github.com/zeroredact/zeroredact"
             target="_blank"
             rel="noopener noreferrer"
             className="underline underline-offset-2 transition-colors hover:text-ink"
