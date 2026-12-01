@@ -19,7 +19,7 @@ import {
   type SwStatus,
 } from '~/lib/pwa'
 
-const SOURCE_REPO_URL = 'https://github.com/GabrielViau/zero-redact'
+const SOURCE_REPO_URL = 'https://github.com/zeroredact/zeroredact'
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 

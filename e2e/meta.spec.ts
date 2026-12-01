@@ -32,7 +32,7 @@ test('agents and crawlers get real text without running JavaScript', async ({ re
   expect(body).toContain("connect-src 'none'")
   // Page-to-text fetchers drop <head>, so the pointer to llms.txt has to be a visible link.
   expect(body).toMatch(/<a [^>]*href="\/llms\.txt"/)
-  expect(body).toContain('https://github.com/GabrielViau/zero-redact')
+  expect(body).toContain('https://github.com/zeroredact/zeroredact')
   expect(body).toContain('AGPL')
 
   const jsonLd = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)
@@ -41,11 +41,11 @@ test('agents and crawlers get real text without running JavaScript', async ({ re
   expect(data['@type']).toBe('WebApplication')
   expect(data.url).toBe('https://zeroredact.com/')
   expect(data.license).toContain('agpl-3.0')
-  expect(data.sameAs).toBe('https://github.com/GabrielViau/zero-redact')
+  expect(data.sameAs).toBe('https://github.com/zeroredact/zeroredact')
 
   const files: Array<[string, string, string]> = [
     ['/llms.txt', 'text/plain', '# ZeroRedact'],
-    ['/llms.txt', 'text/plain', 'https://github.com/GabrielViau/zero-redact'],
+    ['/llms.txt', 'text/plain', 'https://github.com/zeroredact/zeroredact'],
     ['/llms.txt', 'text/plain', 'AGPL'],
     ['/robots.txt', 'text/plain', 'Sitemap: https://zeroredact.com/sitemap.xml'],
     ['/sitemap.xml', 'xml', '<loc>https://zeroredact.com/</loc>'],

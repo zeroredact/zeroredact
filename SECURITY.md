@@ -36,7 +36,7 @@ ZeroRedact is built for redacting and scrubbing sensitive documents locally insi
 
 Please report security vulnerabilities privately rather than opening a public GitHub issue:
 
-1. Go to **[github.com/GabrielViau/zero-redact/security/advisories](https://github.com/GabrielViau/zero-redact/security/advisories)** and click **"Report a vulnerability"** (GitHub Private Vulnerability Reporting).
+1. Go to **[github.com/zeroredact/zeroredact/security/advisories](https://github.com/zeroredact/zeroredact/security/advisories)** and click **"Report a vulnerability"** (GitHub Private Vulnerability Reporting).
 2. Include reproduction steps, affected browser/OS versions, and the security impact (for example: metadata leak, unflattened text survival, CSP bypass, or worker network egress).
 3. **NEVER attach real sensitive documents, IDs, or personal photos.** Use synthetic files or ZeroRedact's built-in sample files to demonstrate the issue.
 
