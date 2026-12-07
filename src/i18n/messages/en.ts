@@ -1,4 +1,4 @@
-import type { MetadataCategory, PdfContentRiskCode, TextLayerStatus } from '~/types/files'
+import type { MetadataCategory, PdfContentRiskCode, TextLayerStatus } from '@zeroredact/core'
 
 /**
  * Canonical English translation dictionary for ZeroRedact.

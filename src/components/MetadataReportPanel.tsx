@@ -27,7 +27,7 @@ import type {
   MetadataCategory,
   PdfContentRisk,
   PrivacyDiffReport,
-} from '~/types/files'
+} from '@zeroredact/core'
 
 const CATEGORY_ICONS: Record<MetadataCategory, React.ComponentType<{ className?: string }>> = {
   location: MapPin,

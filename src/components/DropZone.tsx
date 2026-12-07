@@ -5,7 +5,7 @@ import { Button } from '~/components/ui/button'
 import { Card, CardContent } from '~/components/ui/card'
 import { useI18n } from '~/i18n/context'
 import { cn } from '~/lib/utils'
-import { FREE_MAX_PDF_PAGES, MAX_FILE_MB } from '~/types/files'
+import { FREE_MAX_PDF_PAGES, MAX_FILE_MB } from '@zeroredact/core'
 
 export interface DropZoneProps {
   busy: boolean

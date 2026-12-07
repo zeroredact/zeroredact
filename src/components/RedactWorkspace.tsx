@@ -21,16 +21,20 @@ import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardHeader } from '~/components/ui/card'
 import { useI18n } from '~/i18n/context'
-import { countBoxes, normalizeBox, openPdf, pointInRect, type PdfHandle } from '~/lib/files'
 import { cn } from '~/lib/utils'
 import {
+  countBoxes,
   isImageMime,
+  normalizeBox,
+  openPdf,
+  pointInRect,
   type Box,
   type PdfContentRisk,
+  type PdfHandle,
   type ProcessFileOutput,
   type Redactions,
   type SupportedMime,
-} from '~/types/files'
+} from '@zeroredact/core'
 
 const PREVIEW_MAX_SIDE = 1100
 /** Pointer travel (CSS px) below which a press counts as a click, not a new box. */
