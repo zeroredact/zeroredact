@@ -1,4 +1,4 @@
-import type { MetadataField } from '~/types/files'
+import type { MetadataField } from '@zeroredact/core'
 import { en } from './messages/en'
 import type { LocaleDirection, Messages } from './types'
 

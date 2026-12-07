@@ -1,5 +1,7 @@
 node_modules
+.pnpm-store
 dist
+*.tgz
 playwright-report
 test-results
 *.local

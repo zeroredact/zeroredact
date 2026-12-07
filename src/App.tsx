@@ -10,34 +10,32 @@ import { Button } from '~/components/ui/button'
 import { LOCALE_LABELS, formatByteSize, formatNumber, type Locale, type Messages } from '~/i18n'
 import { useI18n } from '~/i18n/context'
 import {
-  buildOutputFileName,
-  countBoxes,
-  createSampleDirtyPdf,
-  createSampleDirtyPhoto,
-  inspectImage,
-  inspectPdf,
-  openPdf,
-  processFile,
-  validateInputBytes,
-  type PdfHandle,
-} from '~/lib/files'
-import { buildPrivacyReport, extractBeforeMetadata } from '~/lib/metadata'
-import {
   FREE_MAX_PDF_PAGES,
   MAX_FILE_BYTES,
   MAX_FILE_MB,
   MAX_IMAGE_DIMENSION,
   MAX_IMAGE_PIXELS,
+  buildOutputFileName,
+  buildPrivacyReport,
+  countBoxes,
+  extractBeforeMetadata,
+  inspectImage,
+  inspectPdf,
   isImageMime,
+  openPdf,
+  processFile,
+  validateInputBytes,
   type BeforeMetadataSummary,
   type OutputMime,
+  type PdfHandle,
   type PrivacyDiffReport,
   type ProcessFileErrorReason,
   type ProcessFileOutput,
   type ProcessingMode,
   type Redactions,
   type SupportedMime,
-} from '~/types/files'
+} from '@zeroredact/core'
+import { createSampleDirtyPdf, createSampleDirtyPhoto } from '~/lib/sample-files'
 
 interface LoadedDocument {
   loadId: number

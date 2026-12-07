@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { expect, test, type Page, type Request, type Response } from '@playwright/test'
 import { PDFDocument } from 'pdf-lib'
-import { hasPdfTextLayer, inspectImage, inspectPdf, sha256Hex } from '../src/lib/files'
+import { hasPdfTextLayer, inspectImage, inspectPdf, sha256Hex } from '@zeroredact/core/verify'
 import {
   PLANTED_PDF_STRINGS,
   createDirtyTestPdf,
