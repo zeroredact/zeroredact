@@ -9,7 +9,7 @@ Client-side PDF and photo metadata scrubber, page flattener, and pixel-burned re
   - `public/_headers` (and `vite.config.ts` in `pnpm preview`) serves `connect-src 'none'` on `/*` (covering HTML, JS bundles, and `pdf.worker.min-*.mjs`), while detaching and scoping `default-src 'none'; script-src 'self'; connect-src 'self'` strictly to `/sw.js` so offline precaching works without breaking page loads.
 - **Honest Browser CSP Boundaries**:
   - HTTP `connect-src 'none'` blocks `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, and `sendBeacon` in both the main document and the `pdf.js` worker.
-  - Browser CSP cannot block WebRTC STUN/ICE UDP candidates or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable local dependency tree (`react`, `pdf-lib`, `pdfjs-dist`), zero `RTCPeerConnection` usage, and only two optional outbound links: the [GitHub source repository](https://github.com/zeroredact/zeroredact) and an optional feedback form on `tally.so`, both opened in a new tab with `noopener noreferrer` (zero resources are loaded from either).
+  - Browser CSP cannot block WebRTC STUN/ICE UDP candidates or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable local dependency tree (`react`, `pdf-lib`, `pdfjs-dist`), zero `RTCPeerConnection` usage, and only two optional outbound links: the [GitHub source repository](https://github.com/zeroredact/zeroredact) and [ZeroRedact Vault](https://vault.zeroredact.com/from-zeroredact), both opened in a new tab with `noopener noreferrer` (zero resources are loaded from either).
 - **Output Verification Before Download**:
   - Exported JPEGs and flattened/redacted PDFs are re-parsed against a strict container allowlist before download unlocks. Metadata-only scrubbed PDFs pass structural and forbidden-metadata verification checks before download unlocks.
 - **PDF Hidden-Content Detection & Page Flattening**:
@@ -135,10 +135,11 @@ redact.example.com {
 If you self-host under your own domain or want to remove/replace the hosted links, update these files:
 
 - `index.html` (canonical URL, Open Graph `og:url`/`og:image`, JSON-LD `url`/`image`, and `/llms.txt` link)
-- `public/llms.txt` (instance URL and `tally.so` feedback mention)
+- `public/llms.txt` (instance URL and `vault.zeroredact.com` mention)
 - `public/robots.txt` and `public/sitemap.xml` (`zeroredact.com` sitemap URLs)
-- `src/components/ProFeedback.tsx` (`PRO_FEEDBACK_URL` pointing to `tally.so`)
-- `src/i18n/messages/en.ts` (`pro.note` copy referencing `tally.so`)
+- `src/components/ProFeedback.tsx` (`VAULT_URL` pointing to `vault.zeroredact.com/from-zeroredact`)
+- `src/components/RedactWorkspace.tsx` (post-download ZeroRedact Vault link)
+- `src/i18n/messages/en.ts` (`pro.*` and `workspace.vaultPostDownload*` copy)
 
 ## Development
 

@@ -35,7 +35,7 @@ export const en = {
       cspBodyMiddleCode: ' blocks ',
       cspFetchCode: 'fetch',
       cspBodyAfterCode:
-        ', XHR, and WebSockets in both the page and PDF worker—no backend, no analytics, and zero WebRTC. Only optional links to GitHub and feedback.',
+        ', XHR, and WebSockets in both the page and PDF worker—no backend, no analytics, and zero WebRTC. Only optional links to GitHub and ZeroRedact Vault.',
       pixelTitle: 'Nothing Left Underneath',
       pixelBody:
         'Flatten or redact PDFs into image-only documents—destroying hidden layers, cropped margins, OCR text, and text under existing black boxes.',
@@ -61,11 +61,11 @@ export const en = {
     samplePdfBtn: 'Try Sample PDF (2-Page Statement)',
   },
   pro: {
-    title: 'Need batch redaction or a self-hosted SDK?',
+    title: 'Need 50–200 page PDFs or expiring, revocable share links?',
     features:
-      'Tell us what is missing for your workflow, or if you want to embed ZeroRedact in your own app.',
-    note: 'Opens a short form on tally.so in a new tab. Files are never sent.',
-    button: 'Send feedback',
+      'ZeroRedact Vault adds hybrid redaction for large PDFs, client-side PII search, an append-only timeline, and revocable disclosure links—with zero trackers.',
+    note: 'Opens vault.zeroredact.com in a new tab. Files are never sent.',
+    button: 'Explore ZeroRedact Vault',
   },
   footer: {
     copyright: '© 2026 Gabriel Viau',
@@ -144,6 +144,9 @@ export const en = {
     staleWarning: 'Settings changed — re-verify to unlock download',
     resetButton: 'Start Over / New File',
     processingStopped: 'Processing stopped',
+    vaultPostDownloadPrompt: 'Need to send this via an expiring, revocable link instead of email?',
+    vaultPostDownloadLink: 'Open ZeroRedact Vault',
+    vaultPostDownloadNote: 'Opens vault.zeroredact.com in a new tab. Your file stays local.',
   },
   report: {
     verifiedCleanBadge: 'Allowlist Byte Check: Verified Clean',
@@ -213,7 +216,7 @@ export const en = {
     limitsMid2:
       ' in both the page and the PDF worker. Browser CSP cannot block WebRTC STUN UDP probes or top-level page navigations; ZeroRedact addresses those by keeping a minimal, auditable dependency set with zero ',
     limitsSuffix:
-      ' usage. The only external links are the GitHub source repository and the optional feedback form—both open in a new tab with no referrer and load zero resources into the app.',
+      ' usage. The only external links are the GitHub source repository and ZeroRedact Vault—both open in a new tab with no referrer and load zero resources into the app.',
     appWorkerCspHeading: 'App & Worker HTTP CSP (/*)',
     swCspHeading: 'Service Worker HTTP CSP (/sw.js only)',
     sourceRepoLink: 'Inspect source on GitHub',
