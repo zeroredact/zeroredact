@@ -270,9 +270,9 @@ test.describe('ZeroRedact — E2E, Worker HTTP CSP, Offline & Security Suite', (
     await expect(beforePanel).toContainText('37.7749')
     await expect(beforePanel).toContainText('iPhone 16 Pro')
 
-    // The feedback link is a plain outbound link: new tab, no referrer, nothing embedded.
+    // The Vault link is a plain outbound link: new tab, no referrer, nothing embedded.
     const feedback = page.getByTestId('pro-feedback-link')
-    await expect(feedback).toHaveAttribute('href', 'https://tally.so/r/OQG5vp')
+    await expect(feedback).toHaveAttribute('href', 'https://vault.zeroredact.com/from-zeroredact')
     await expect(feedback).toHaveAttribute('target', '_blank')
     await expect(feedback).toHaveAttribute('rel', 'noopener noreferrer')
 
@@ -430,6 +430,15 @@ test.describe('ZeroRedact — E2E, Worker HTTP CSP, Offline & Security Suite', (
 
     const uiSha256 = (await page.getByTestId('output-sha256').innerText()).trim()
     expect(uiSha256).toMatch(/^[0-9a-f]{64}$/)
+
+    const postDownloadVault = page.getByTestId('post-download-vault-link')
+    await expect(postDownloadVault).toBeVisible()
+    await expect(postDownloadVault).toHaveAttribute(
+      'href',
+      'https://vault.zeroredact.com/from-zeroredact',
+    )
+    await expect(postDownloadVault).toHaveAttribute('target', '_blank')
+    await expect(postDownloadVault).toHaveAttribute('rel', 'noopener noreferrer')
 
     const downloadPromise = page.waitForEvent('download')
     await page.getByTestId('download-clean-btn').click()

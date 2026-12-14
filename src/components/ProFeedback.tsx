@@ -2,9 +2,9 @@ import { ExternalLink } from 'lucide-react'
 import { Button } from '~/components/ui/button'
 import { useI18n } from '~/i18n/context'
 
-// A plain link, not a request: nothing from the form host is loaded inside the app, and
+// A plain link, not a request: nothing from the Vault host is loaded inside the app, and
 // `noreferrer` keeps this page's address from being sent along.
-const PRO_FEEDBACK_URL = 'https://tally.so/r/OQG5vp'
+export const VAULT_URL = 'https://vault.zeroredact.com/from-zeroredact'
 
 export function ProFeedback() {
   const { m } = useI18n()
@@ -23,7 +23,7 @@ export function ProFeedback() {
       <Button asChild variant="outline" size="sm" className="shrink-0">
         <a
           data-testid="pro-feedback-link"
-          href={PRO_FEEDBACK_URL}
+          href={VAULT_URL}
           target="_blank"
           rel="noopener noreferrer"
         >
