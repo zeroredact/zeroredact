@@ -17,3 +17,4 @@ export {
   processFile,
   sanitizeFileStem,
 } from './process-file.js'
+export { MAX_WATERMARK_LENGTH, drawWatermark, normalizeWatermark } from './watermark.js'

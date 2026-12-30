@@ -22,6 +22,7 @@ import {
   inspectImage,
   inspectPdf,
   isImageMime,
+  normalizeWatermark,
   openPdf,
   processFile,
   validateInputBytes,
@@ -105,15 +106,38 @@ function renderUiError(err: UiError, m: Messages, locale: Locale): string {
   }
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el =
+    target instanceof HTMLElement ? target : target instanceof Node ? target.parentElement : null
+  if (!el) return false
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true
+  return el.isContentEditable
+}
+
+function extractClipboardFiles(data: DataTransfer | null): File[] {
+  if (!data) return []
+  const direct = Array.from(data.files)
+  if (direct.length > 0) return direct
+  const items = data.items ? Array.from(data.items) : []
+  return items
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null)
+}
+
 export function App() {
   const { availableLocales, locale, m, setLocale } = useI18n()
   const [busyLoading, setBusyLoading] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const [exportProgress, setExportProgress] = useState<{ current: number; total: number } | null>(
+    null,
+  )
   const [uiError, setUiError] = useState<UiError | null>(null)
 
   const [doc, setDoc] = useState<LoadedDocument | null>(null)
   const [redactions, setRedactions] = useState<Redactions>({})
   const [flattenPdf, setFlattenPdf] = useState(false)
+  const [watermark, setWatermark] = useState('')
   const [anonymousFileName, setAnonymousFileName] = useState(true)
   const [customOutputStem, setCustomOutputStem] = useState('')
 
@@ -186,8 +210,10 @@ export function App() {
     setDoc(null)
     setRedactions({})
     setFlattenPdf(false)
+    setWatermark('')
     setAnonymousFileName(true)
     setCustomOutputStem('')
+    setExportProgress(null)
     setProcessedOutput(null)
     setPrivacyReport(null)
     setStaleOutput(false)
@@ -286,8 +312,10 @@ export function App() {
         setStaleOutput(false)
         setRedactions({})
         setFlattenPdf(hasRisks)
+        setWatermark('')
         setAnonymousFileName(true)
         setCustomOutputStem('')
+        setExportProgress(null)
         setDoc((prev) => ({
           loadId: (prev?.loadId ?? 0) + 1,
           file,
@@ -320,6 +348,19 @@ export function App() {
     [loadSingleFile],
   )
 
+  useEffect(() => {
+    if (busyLoading || processing) return
+    const onPaste = (e: ClipboardEvent) => {
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return
+      const files = extractClipboardFiles(e.clipboardData)
+      if (files.length === 0) return
+      e.preventDefault()
+      handleFilesSelected(files)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [busyLoading, handleFilesSelected, processing])
+
   const markOutputStale = useCallback(() => {
     if (processedOutput) {
       clearOutputUrl()
@@ -343,14 +384,23 @@ export function App() {
     [markOutputStale],
   )
 
+  const handleWatermarkChange = useCallback(
+    (next: string) => {
+      setWatermark(next)
+      markOutputStale()
+    },
+    [markOutputStale],
+  )
+
   const activeOutputMime: OutputMime =
     doc && !isImageMime(doc.mime) ? 'application/pdf' : 'image/jpeg'
   const totalBoxes = countBoxes(redactions)
   const requiresFlatten = (doc?.before.pdfContentRisks ?? []).some((r) => r.requiresFlatten)
+  const hasWatermark = normalizeWatermark(watermark).length > 0
   const plannedMode: ProcessingMode =
     totalBoxes > 0
       ? 'pixel_redact'
-      : doc && !isImageMime(doc.mime) && (flattenPdf || requiresFlatten)
+      : doc && !isImageMime(doc.mime) && (flattenPdf || requiresFlatten || hasWatermark)
         ? 'flatten_clean'
         : 'scrub_only'
 
@@ -373,11 +423,14 @@ export function App() {
   const handleScrubAndVerify = useCallback(async () => {
     if (!doc) return
     setProcessing(true)
+    setExportProgress(null)
     setUiError(null)
     try {
       const result = await processFile(doc.file, {
         redactions,
         flattenPdf: flattenPdf || requiresFlatten,
+        watermark: watermark.trim() || undefined,
+        onProgress: (current, total) => setExportProgress({ current, total }),
         fileName: doc.file.name,
         anonymousFileName,
         outputStem: customOutputStem.trim() ? customOutputStem : undefined,
@@ -404,9 +457,10 @@ export function App() {
     } catch {
       setUiError({ kind: 'simple', key: 'unexpectedProcessError' })
     } finally {
+      setExportProgress(null)
       setProcessing(false)
     }
-  }, [anonymousFileName, customOutputStem, doc, flattenPdf, redactions, requiresFlatten])
+  }, [anonymousFileName, customOutputStem, doc, flattenPdf, redactions, requiresFlatten, watermark])
 
   const errorMessage = uiError ? renderUiError(uiError, m, locale) : null
 
@@ -596,6 +650,8 @@ export function App() {
                   pdfContentRisks={doc.before.pdfContentRisks}
                   flattenPdf={flattenPdf}
                   onFlattenPdfChange={handleFlattenPdfChange}
+                  watermark={watermark}
+                  onWatermarkChange={handleWatermarkChange}
                   redactions={redactions}
                   onRedactionsChange={handleRedactionsChange}
                   anonymousFileName={anonymousFileName}
@@ -604,6 +660,7 @@ export function App() {
                   onCustomOutputStemChange={setCustomOutputStem}
                   effectiveDownloadFileName={effectiveDownloadFileName}
                   processing={processing}
+                  exportProgress={exportProgress}
                   processedOutput={processedOutput}
                   downloadUrl={downloadUrl}
                   staleOutput={staleOutput}

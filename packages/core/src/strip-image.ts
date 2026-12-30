@@ -1,6 +1,7 @@
 import { MAX_IMAGE_SIDE, type Box } from './types.js'
 import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact.js'
 import { stripJpegMetadata } from './strip-jpeg.js'
+import { drawWatermark } from './watermark.js'
 
 // Browser-only canvas re-encoder for photos.
 // Decodes with `imageOrientation: 'from-image'` so EXIF rotation is applied to pixels before all
@@ -24,6 +25,7 @@ export interface StripImageOptions {
   redactions?: Box[]
   maxImageSide?: number
   jpegQuality?: number
+  watermark?: string
 }
 
 export async function stripImage(
@@ -58,6 +60,8 @@ export async function stripImage(
     context.fillStyle = '#fff'
     context.fillRect(0, 0, width, height)
     context.drawImage(bitmap, 0, 0, width, height)
+
+    drawWatermark(context, width, height, options.watermark)
 
     context.fillStyle = '#000'
     for (const box of options.redactions ?? []) {

@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  CopyPlus,
   Download,
   Eraser,
   EyeOff,
@@ -23,9 +26,11 @@ import { Card, CardContent, CardHeader } from '~/components/ui/card'
 import { useI18n } from '~/i18n/context'
 import { cn } from '~/lib/utils'
 import {
+  MAX_WATERMARK_LENGTH,
   countBoxes,
   isImageMime,
   normalizeBox,
+  normalizeWatermark,
   openPdf,
   pointInRect,
   type Box,
@@ -39,6 +44,16 @@ import {
 const PREVIEW_MAX_SIDE = 1100
 /** Pointer travel (CSS px) below which a press counts as a click, not a new box. */
 const CLICK_SLOP_PX = 6
+const REPEAT_BOX_TOLERANCE = 1e-4
+
+function boxesMatch(a: Box, b: Box): boolean {
+  return (
+    Math.abs(a.x - b.x) <= REPEAT_BOX_TOLERANCE &&
+    Math.abs(a.y - b.y) <= REPEAT_BOX_TOLERANCE &&
+    Math.abs(a.w - b.w) <= REPEAT_BOX_TOLERANCE &&
+    Math.abs(a.h - b.h) <= REPEAT_BOX_TOLERANCE
+  )
+}
 
 type ZoomSetting = 'fit' | 100 | 150 | 200
 type Point = { x: number; y: number }
@@ -54,6 +69,13 @@ type Resize = {
   /** Pointer offset from the dragged corner at press time, so the box doesn't jump. */
   grab: Point
 }
+type MoveDrag = {
+  idx: number
+  original: Box
+  draft: Box
+  /** Pointer offset from the box's top-left corner in normalized [0..1] coordinates. */
+  offset: Point
+}
 
 export interface RedactWorkspaceProps {
   file: File
@@ -65,6 +87,8 @@ export interface RedactWorkspaceProps {
   pdfContentRisks?: PdfContentRisk[]
   flattenPdf: boolean
   onFlattenPdfChange: (flatten: boolean) => void
+  watermark: string
+  onWatermarkChange: (watermark: string) => void
   redactions: Redactions
   onRedactionsChange: (next: Redactions) => void
   anonymousFileName: boolean
@@ -73,6 +97,7 @@ export interface RedactWorkspaceProps {
   onCustomOutputStemChange: (stem: string) => void
   effectiveDownloadFileName: string
   processing: boolean
+  exportProgress: { current: number; total: number } | null
   processedOutput: ProcessFileOutput | null
   downloadUrl: string | null
   staleOutput: boolean
@@ -90,6 +115,8 @@ export function RedactWorkspace({
   pdfContentRisks = [],
   flattenPdf,
   onFlattenPdfChange,
+  watermark,
+  onWatermarkChange,
   redactions,
   onRedactionsChange,
   anonymousFileName,
@@ -98,6 +125,7 @@ export function RedactWorkspace({
   onCustomOutputStemChange,
   effectiveDownloadFileName,
   processing,
+  exportProgress,
   processedOutput,
   downloadUrl,
   staleOutput,
@@ -118,9 +146,13 @@ export function RedactWorkspace({
   const [selectedBoxIdx, setSelectedBoxIdx] = useState<number | null>(null)
   const [drag, setDrag] = useState<{ start: Point; current: Point; origin: Point } | null>(null)
   const [resize, setResize] = useState<Resize | null>(null)
+  const [moveDrag, setMoveDrag] = useState<MoveDrag | null>(null)
   const [tool, setTool] = useState<Tool>('draw')
   const [spaceHeld, setSpaceHeld] = useState(false)
   const [panning, setPanning] = useState(false)
+  const [copiedOutput, setCopiedOutput] = useState<ProcessFileOutput | null>(null)
+  const [copyingImage, setCopyingImage] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const hoveringRef = useRef(false)
   const panRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
@@ -128,6 +160,16 @@ export function RedactWorkspace({
   const panMode = tool === 'move' || spaceHeld
   const [history, setHistory] = useState<Redactions[]>([])
   const [canvasAspect, setCanvasAspect] = useState<{ width: number; height: number } | null>(null)
+
+  const copiedImage = processedOutput !== null && copiedOutput === processedOutput && !staleOutput
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   const commitRedactions = useCallback(
     (next: Redactions) => {
@@ -140,6 +182,8 @@ export function RedactWorkspace({
   const goToPage = useCallback((nextPage: number) => {
     setPage(nextPage)
     setPageRenderError(false)
+    setMoveDrag(null)
+    setResize(null)
     setSelectedBoxIdx(null)
   }, [])
 
@@ -148,6 +192,8 @@ export function RedactWorkspace({
   const handleUndo = useCallback(() => {
     const previous = history[history.length - 1]
     if (!previous) return
+    setMoveDrag(null)
+    setResize(null)
     const changed = Array.from({ length: pageCount }, (_, i) => i).filter(
       (i) => JSON.stringify(redactions[i] ?? []) !== JSON.stringify(previous[i] ?? []),
     )
@@ -248,7 +294,62 @@ export function RedactWorkspace({
 
   const pageBoxes: Box[] = redactions[page] ?? []
   const totalBoxes = countBoxes(redactions)
-  const effectiveFlatten = isPdf && (totalBoxes > 0 || flattenPdf || requiresFlatten)
+  const normalizedWatermark = normalizeWatermark(watermark)
+  const hasWatermark = normalizedWatermark.length > 0
+  const effectiveFlatten =
+    isPdf && (totalBoxes > 0 || flattenPdf || requiresFlatten || hasWatermark)
+  const selectedBox = selectedBoxIdx !== null ? pageBoxes[selectedBoxIdx] : undefined
+
+  const handleCopyCleanImage = async () => {
+    if (!processedOutput || copyingImage) return
+    setCopyingImage(true)
+    let bitmap: ImageBitmap | null = null
+    const canvas = document.createElement('canvas')
+    try {
+      bitmap = await createImageBitmap(processedOutput.blob)
+      canvas.width = bitmap.width
+      canvas.height = bitmap.height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.drawImage(bitmap, 0, 0)
+      const pngBlob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png'),
+      )
+      if (!pngBlob) return
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })])
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      setCopiedOutput(processedOutput)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedOutput(null)
+      }, 1800)
+    } catch {
+      // Swallow clipboard permission errors gracefully.
+    } finally {
+      bitmap?.close()
+      canvas.width = 0
+      canvas.height = 0
+      setCopyingImage(false)
+    }
+  }
+
+  const repeatBoxOnAllPages = useCallback(() => {
+    if (!isPdf || pageCount <= 1 || !selectedBox) return
+    const next: Redactions = { ...redactions }
+    let changed = false
+    for (let p = 0; p < pageCount; p++) {
+      const existing = next[p] ?? []
+      if (!existing.some((b) => boxesMatch(b, selectedBox))) {
+        next[p] = [...existing, { ...selectedBox }]
+        changed = true
+      }
+    }
+    if (changed) {
+      commitRedactions(next)
+    }
+  }, [commitRedactions, isPdf, pageCount, redactions, selectedBox])
 
   const removeBoxAt = useCallback(
     (idx: number) => {
@@ -257,6 +358,8 @@ export function RedactWorkspace({
       const updated = current.filter((_, i) => i !== idx)
       const next = { ...redactions, [page]: updated }
       commitRedactions(next)
+      setMoveDrag(null)
+      setResize(null)
       setSelectedBoxIdx(null)
     },
     [commitRedactions, page, redactions],
@@ -281,6 +384,7 @@ export function RedactWorkspace({
       if (e.key === 'Escape') {
         setDrag(null)
         setResize(null)
+        setMoveDrag(null)
         setSelectedBoxIdx(null)
         return
       }
@@ -404,13 +508,70 @@ export function RedactWorkspace({
 
   const dragPreview = drag ? normalizeBox(drag.start, drag.current) : null
 
-  // Ignore a resize whose box was deleted or undone mid-drag.
+  // Ignore a resize or move whose box was deleted or undone mid-drag.
   const liveResize = resize && pageBoxes[resize.idx] === resize.original ? resize : null
+  const liveMove =
+    !liveResize && moveDrag && pageBoxes[moveDrag.idx] === moveDrag.original ? moveDrag : null
   const displayBoxes = liveResize
     ? pageBoxes.map((b, i) => (i === liveResize.idx ? liveResize.draft : b))
-    : pageBoxes
+    : liveMove
+      ? pageBoxes.map((b, i) => (i === liveMove.idx ? liveMove.draft : b))
+      : pageBoxes
   const handleBox =
     selectedBoxIdx !== null && !panMode && !processing ? displayBoxes[selectedBoxIdx] : undefined
+
+  const startMoveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const canvas = canvasRef.current
+    if (
+      !e.isPrimary ||
+      e.button !== 0 ||
+      panMode ||
+      processing ||
+      selectedBoxIdx === null ||
+      !canvas
+    )
+      return
+    const original = pageBoxes[selectedBoxIdx]
+    if (!original) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const pt = pointInRect(canvas.getBoundingClientRect(), e.clientX, e.clientY)
+    setMoveDrag({
+      idx: selectedBoxIdx,
+      original,
+      draft: original,
+      offset: { x: pt.x - original.x, y: pt.y - original.y },
+    })
+  }
+
+  const moveMoveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const canvas = canvasRef.current
+    if (!moveDrag || !canvas) return
+    const pt = pointInRect(canvas.getBoundingClientRect(), e.clientX, e.clientY)
+    const maxX = Math.max(0, 1 - moveDrag.original.w)
+    const maxY = Math.max(0, 1 - moveDrag.original.h)
+    const x = Math.min(maxX, Math.max(0, pt.x - moveDrag.offset.x))
+    const y = Math.min(maxY, Math.max(0, pt.y - moveDrag.offset.y))
+    setMoveDrag({
+      ...moveDrag,
+      draft: {
+        x,
+        y,
+        w: moveDrag.original.w,
+        h: moveDrag.original.h,
+      },
+    })
+  }
+
+  const finishMoveDrag = () => {
+    setMoveDrag(null)
+    if (!liveMove) return
+    if (liveMove.draft.x === liveMove.original.x && liveMove.draft.y === liveMove.original.y) {
+      return
+    }
+    commitRedactions({ ...redactions, [page]: displayBoxes })
+  }
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>, corner: Corner) => {
     const canvas = canvasRef.current
@@ -505,14 +666,14 @@ export function RedactWorkspace({
             <button
               type="button"
               data-testid="mode-scrub-only-btn"
-              disabled={processing || requiresFlatten}
+              disabled={processing || requiresFlatten || hasWatermark}
               onClick={() => onFlattenPdfChange(false)}
               className={cn(
                 'flex flex-col items-start rounded-lg border p-3 text-left text-xs transition-colors',
-                requiresFlatten
+                requiresFlatten || hasWatermark
                   ? 'cursor-not-allowed border-line bg-subtle/40 opacity-60'
                   : 'cursor-pointer',
-                !effectiveFlatten && !requiresFlatten
+                !effectiveFlatten && !requiresFlatten && !hasWatermark
                   ? 'border-ink bg-subtle ring-1 ring-ink/15'
                   : 'border-line bg-surface hover:bg-subtle/60',
               )}
@@ -528,7 +689,9 @@ export function RedactWorkspace({
                     ? m.workspace.scrubOnlyUnavailableAnnotations
                     : requiresFlatten
                       ? m.workspace.scrubOnlyCardUnavailable
-                      : m.workspace.scrubOnlyCardDesc}
+                      : hasWatermark
+                        ? m.workspace.scrubOnlyUnavailableWatermark
+                        : m.workspace.scrubOnlyCardDesc}
               </span>
             </button>
           </div>
@@ -675,6 +838,19 @@ export function RedactWorkspace({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {isPdf && pageCount > 1 && selectedBox && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="repeat-all-pages-btn"
+                disabled={processing}
+                onClick={repeatBoxOnAllPages}
+              >
+                <CopyPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{m.workspace.applyToAllPages}</span>
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -694,6 +870,8 @@ export function RedactWorkspace({
               disabled={pageBoxes.length === 0 || processing}
               onClick={() => {
                 commitRedactions({ ...redactions, [page]: [] })
+                setMoveDrag(null)
+                setResize(null)
                 setSelectedBoxIdx(null)
               }}
             >
@@ -708,6 +886,8 @@ export function RedactWorkspace({
               disabled={totalBoxes === 0 || processing}
               onClick={() => {
                 commitRedactions({})
+                setMoveDrag(null)
+                setResize(null)
                 setSelectedBoxIdx(null)
               }}
             >
@@ -820,7 +1000,18 @@ export function RedactWorkspace({
               onPointerCancel={() => setDrag(null)}
             />
 
-            <div className="pointer-events-none absolute inset-0">
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              {hasWatermark && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden select-none"
+                >
+                  <span className="-rotate-30 whitespace-nowrap text-lg font-medium text-ink/25">
+                    {normalizedWatermark}
+                  </span>
+                </div>
+              )}
+
               {displayBoxes.map((box, idx) => {
                 const selected = idx === selectedBoxIdx
                 return (
@@ -839,6 +1030,19 @@ export function RedactWorkspace({
                 <div
                   style={boxStyle(dragPreview)}
                   className="absolute border-2 border-dashed border-accent bg-black/55"
+                />
+              )}
+
+              {handleBox && (
+                <div
+                  aria-hidden="true"
+                  data-testid="selected-box-move"
+                  style={boxStyle(handleBox)}
+                  className="pointer-events-auto absolute cursor-move touch-none"
+                  onPointerDown={startMoveDrag}
+                  onPointerMove={moveMoveDrag}
+                  onPointerUp={finishMoveDrag}
+                  onPointerCancel={() => setMoveDrag(null)}
                 />
               )}
 
@@ -920,6 +1124,31 @@ export function RedactWorkspace({
           </div>
         )}
 
+        {/* Optional Diagonal Watermark */}
+        <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-subtle/50 p-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="watermark-input" className="font-medium text-ink">
+              {m.workspace.watermarkLabel}
+            </label>
+            <div className="flex min-w-48 flex-1 items-center rounded-md border border-line bg-surface px-2.5 py-1 focus-within:ring-2 focus-within:ring-accent/50">
+              <input
+                id="watermark-input"
+                type="text"
+                data-testid="watermark-input"
+                value={watermark}
+                disabled={processing}
+                onChange={(e) => onWatermarkChange(e.target.value)}
+                placeholder={m.workspace.watermarkPlaceholder}
+                maxLength={MAX_WATERMARK_LENGTH}
+                className="w-full bg-transparent text-xs text-ink outline-none placeholder:text-muted"
+              />
+            </div>
+          </div>
+          <p className="text-[11px] text-ink-soft">
+            {isPdf ? m.workspace.watermarkHintPdf : m.workspace.watermarkHintImage}
+          </p>
+        </div>
+
         {/* Filename Privacy Controls */}
         <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-subtle/50 p-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -972,7 +1201,14 @@ export function RedactWorkspace({
               {processing ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  <span>{m.workspace.processingButton}</span>
+                  <span>
+                    {exportProgress && exportProgress.total > 1
+                      ? m.workspace.processingPageProgress(
+                          exportProgress.current,
+                          exportProgress.total,
+                        )
+                      : m.workspace.processingButton}
+                  </span>
                 </>
               ) : (
                 <>
@@ -989,16 +1225,44 @@ export function RedactWorkspace({
             </Button>
 
             {processedOutput && downloadUrl && !staleOutput && (
-              <Button asChild variant="accent" size="lg">
-                <a
-                  data-testid="download-clean-btn"
-                  href={downloadUrl}
-                  download={effectiveDownloadFileName}
-                >
-                  <Download className="h-4 w-4" aria-hidden="true" />
-                  <span>{m.workspace.downloadVerifiedCopy}</span>
-                </a>
-              </Button>
+              <>
+                <Button asChild variant="accent" size="lg">
+                  <a
+                    data-testid="download-clean-btn"
+                    href={downloadUrl}
+                    download={effectiveDownloadFileName}
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>{m.workspace.downloadVerifiedCopy}</span>
+                  </a>
+                </Button>
+
+                {!isPdf &&
+                  typeof navigator !== 'undefined' &&
+                  typeof navigator.clipboard?.write === 'function' &&
+                  typeof ClipboardItem !== 'undefined' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      data-testid="copy-clean-image-btn"
+                      disabled={copyingImage}
+                      onClick={() => void handleCopyCleanImage()}
+                    >
+                      {copiedImage ? (
+                        <>
+                          <Check className="h-4 w-4 text-success" aria-hidden="true" />
+                          <span>{m.workspace.copiedImage}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-4 w-4" aria-hidden="true" />
+                          <span>{m.workspace.copyImage}</span>
+                        </>
+                      )}
+                    </Button>
+                  )}
+              </>
             )}
           </div>
 

@@ -46,11 +46,12 @@ export const en = {
   },
   dropzone: {
     unableToLoad: 'Unable to load file',
-    ariaLabel: 'Drop a single photo or PDF here, or press Enter to browse files',
+    ariaLabel:
+      'Drop a single photo or PDF here, paste from clipboard (Cmd/Ctrl+V), or press Enter to browse files',
     inspecting: 'Inspecting file locally…',
     prompt: 'Drop a photo or PDF here, or click to browse',
     subtitle:
-      'Processed 100% inside your browser tab. Nothing is uploaded or stored on any server.',
+      'Or paste from clipboard (Cmd/Ctrl+V). Processed 100% inside your browser tab—nothing is uploaded or stored on any server.',
     singleFileBadge: '1 file at a time',
     pdfLimitBadge: (pages: number) => `PDF up to ${pages} pages`,
     imageLimitBadge: (mb: number) => `JPEG, PNG, WebP up to ${mb} MB`,
@@ -84,6 +85,8 @@ export const en = {
       'Unavailable: this PDF is encrypted. Flattening makes an unencrypted image copy.',
     scrubOnlyUnavailableAnnotations:
       'Unavailable: it would erase form entries, signatures or markup. Flatten keeps them visible.',
+    scrubOnlyUnavailableWatermark:
+      'Unavailable: adding a pixel-burned watermark requires flattening pages to pixels.',
     scrubOnlyCardDesc:
       'Strips metadata & embedded JPEG EXIF while keeping crisp text. Keeps text under prior shapes & crops.',
     modePixelRedactTitle: (boxes: number) =>
@@ -117,6 +120,7 @@ export const en = {
     toolMove: 'Move',
     toolMoveTitle: 'Drag to move around the preview (M, or hold Space)',
     undo: 'Undo',
+    applyToAllPages: 'Apply to all pages',
     clearPage: 'Clear Page',
     clearAll: 'Clear All',
     renderingPreview: 'Rendering local preview…',
@@ -126,21 +130,30 @@ export const en = {
     boxesOnPage: (count: number, pageNumber: number) =>
       `${count} redaction ${count === 1 ? 'box' : 'boxes'} on page ${pageNumber}`,
     interactionHints:
-      'Drag to redact · Move tool (M), Space-drag or middle-drag to pan · Click a box to resize by its corners or press Backspace to delete · ⌘Z / Ctrl+Z to undo',
+      'Drag to redact · Move tool (M), Space-drag or middle-drag to pan · Click a box to move, resize its corners, or press Backspace to delete · ⌘Z / Ctrl+Z to undo',
     touchHints:
-      'Drag with one finger to redact · Pick Move to scroll or pinch-zoom · Tap a box to resize it by its corners · Use × to delete',
+      'Drag with one finger to redact · Pick Move to scroll or pinch-zoom · Tap a box to move or resize its corners · Use × to delete',
     boxesListAriaLabel: 'Redaction boxes on current page',
     boxLabel: (index: number) => `Box ${index}`,
     removeBoxAriaLabel: (index: number) => `Remove redaction box ${index}`,
     hideOriginalFilename: 'Hide original filename (prevents leaking names/SSNs in filename)',
     savingAs: 'Saving as:',
     customNameLabel: 'Custom name (optional):',
+    watermarkLabel: 'Watermark (optional):',
+    watermarkPlaceholder: 'e.g. Copy for Landlord X — Dec 2026',
+    watermarkHintImage: 'Burned diagonally into pixels under any redaction boxes.',
+    watermarkHintPdf:
+      'Burned diagonally into pixels under any redaction boxes. Flattens pages to pixels.',
     processingButton: 'Scrubbing & Verifying Bytes…',
+    processingPageProgress: (current: number, total: number) =>
+      `Flattening page ${current} of ${total}…`,
     burnRedactionsButton: (boxes: number) =>
       `Burn ${boxes} ${boxes === 1 ? 'Redaction' : 'Redactions'} & Verify`,
     flattenButton: 'Flatten Pages & Verify Clean Copy',
     scrubButton: 'Scrub Metadata & Verify Clean Copy',
     downloadVerifiedCopy: 'Download Verified Copy',
+    copyImage: 'Copy image',
+    copiedImage: 'Copied',
     staleWarning: 'Settings changed — re-verify to unlock download',
     resetButton: 'Start Over / New File',
     processingStopped: 'Processing stopped',

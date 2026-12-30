@@ -236,6 +236,10 @@ export interface ProcessFileOptions extends ValidationLimits {
   pdfJpegQuality?: number
   /** Optional `pdf.js` worker URL override for this call. */
   pdfjsWorkerSrc?: PdfjsWorkerSrc
+  /** Optional diagonal watermark text burned into rendered pixels before redaction boxes. */
+  watermark?: string
+  /** Optional per-page progress callback invoked during PDF rasterization/redaction (`1 .. total`). */
+  onProgress?: (current: number, total: number) => void
 }
 
 /** Machine-readable failure codes enforced by input guardrails and fail-closed verifiers. */
