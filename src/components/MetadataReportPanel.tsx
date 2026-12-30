@@ -196,21 +196,18 @@ export function MetadataReportPanel({
                 <p className="mb-2 text-xs font-medium text-ink-soft">
                   {m.report.eliminatedHeading(report.removedFields.length)}
                 </p>
-                <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                <ul className="max-h-44 divide-y divide-line overflow-y-auto border-t border-line pr-1 text-xs">
                   {report.removedFields.map((field) => (
-                    <li
-                      key={field.id}
-                      className="flex items-center justify-between gap-2 rounded-md border border-line bg-subtle/50 px-2.5 py-1.5"
-                    >
+                    <li key={field.id} className="flex items-center justify-between gap-2 py-2">
                       <div className="min-w-0 flex-1 break-words">
                         <span className="font-medium text-ink-soft line-through">
                           {translateMetadataLabel(m, field)}:
                         </span>{' '}
                         <span className="text-muted line-through">{field.value}</span>
                       </div>
-                      <Badge tone="success" className="shrink-0 text-[10px]">
+                      <span className="shrink-0 text-[11px] font-medium text-success">
                         {m.report.strippedBadge}
-                      </Badge>
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -308,15 +305,12 @@ export function MetadataReportPanel({
               )}
             </div>
           ) : (
-            <ul className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+            <ul className="max-h-[420px] divide-y divide-line overflow-y-auto border-t border-line pr-1">
               {before.fields.map((field) => {
                 const Icon = CATEGORY_ICONS[field.category]
                 const categoryTitle = m.categories[field.category]
                 return (
-                  <li
-                    key={field.id}
-                    className="rounded-lg border border-line bg-subtle/40 p-3 text-xs"
-                  >
+                  <li key={field.id} className="py-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <div
                         className="flex items-center gap-1.5 font-medium text-ink"
@@ -325,20 +319,18 @@ export function MetadataReportPanel({
                         <Icon className="h-3.5 w-3.5 shrink-0 text-ink-soft" aria-hidden="true" />
                         <span>{translateMetadataLabel(m, field)}</span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         {field.source && (
-                          <span className="rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                            {field.source}
-                          </span>
+                          <span className="font-mono text-[11px] text-muted">{field.source}</span>
                         )}
                         {field.sensitive && (
-                          <Badge tone="danger" className="px-2 py-0 text-[10px]">
+                          <span className="text-[11px] font-medium text-danger">
                             {m.report.sensitiveBadge}
-                          </Badge>
+                          </span>
                         )}
                       </div>
                     </div>
-                    <p className="mt-1.5 break-words font-mono text-xs text-ink-soft">
+                    <p className="mt-1 break-words font-mono text-xs text-ink-soft">
                       {field.value}
                     </p>
                   </li>

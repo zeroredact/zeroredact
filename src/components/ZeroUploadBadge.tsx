@@ -113,7 +113,7 @@ export function ZeroUploadBadge() {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(true)}
-        className="inline-flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-line-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink shadow-xs transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:outline-none"
+        className="inline-flex cursor-pointer flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-subtle focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:outline-none"
       >
         <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
         <span>{m.header.badgeText}</span>
