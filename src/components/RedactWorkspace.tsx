@@ -1,34 +1,26 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   CopyPlus,
-  Download,
   Eraser,
-  ExternalLink,
   EyeOff,
-  FileCheck2,
+  FileText,
   Hand,
   Layers,
   Loader2,
-  RotateCcw,
   ShieldAlert,
-  Sparkles,
   SquareDashed,
   Trash2,
   Undo2,
   ZoomIn,
 } from 'lucide-react'
-import { VAULT_URL } from '~/components/ProFeedback'
-import { Badge } from '~/components/ui/badge'
+import { ExportControls, type ExportOptions, type ExportResult } from '~/components/ExportControls'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardHeader } from '~/components/ui/card'
 import { useI18n } from '~/i18n/context'
 import { cn } from '~/lib/utils'
 import {
-  MAX_WATERMARK_LENGTH,
   countBoxes,
   isImageMime,
   normalizeBox,
@@ -38,7 +30,6 @@ import {
   type Box,
   type PdfContentRisk,
   type PdfHandle,
-  type ProcessFileOutput,
   type Redactions,
   type SupportedMime,
 } from '@zeroredact/core'
@@ -62,22 +53,11 @@ type Point = { x: number; y: number }
 type Tool = 'draw' | 'move'
 const CORNERS = ['nw', 'ne', 'sw', 'se'] as const
 type Corner = (typeof CORNERS)[number]
-type Resize = {
-  idx: number
-  original: Box
-  draft: Box
-  /** The opposite corner, which stays put. */
-  anchor: Point
-  /** Pointer offset from the dragged corner at press time, so the box doesn't jump. */
-  grab: Point
-}
-type MoveDrag = {
-  idx: number
-  original: Box
-  draft: Box
-  /** Pointer offset from the box's top-left corner in normalized [0..1] coordinates. */
-  offset: Point
-}
+type BoxInteraction =
+  | { kind: 'draw'; start: Point; current: Point; origin: Point }
+  | { kind: 'resize'; idx: number; original: Box; draft: Box; anchor: Point; grab: Point }
+  | { kind: 'move'; idx: number; original: Box; draft: Box; offset: Point }
+  | null
 
 export interface RedactWorkspaceProps {
   file: File
@@ -87,22 +67,14 @@ export interface RedactWorkspaceProps {
   pdfHandle?: PdfHandle | null
   hasTextLayer?: boolean
   pdfContentRisks?: PdfContentRisk[]
-  flattenPdf: boolean
-  onFlattenPdfChange: (flatten: boolean) => void
-  watermark: string
-  onWatermarkChange: (watermark: string) => void
+  exportOptions: ExportOptions
+  onExportOptionsChange: (patch: Partial<ExportOptions>) => void
   redactions: Redactions
   onRedactionsChange: (next: Redactions) => void
-  anonymousFileName: boolean
-  onAnonymousFileNameChange: (anonymous: boolean) => void
-  customOutputStem: string
-  onCustomOutputStemChange: (stem: string) => void
   effectiveDownloadFileName: string
   processing: boolean
   exportProgress: { current: number; total: number } | null
-  processedOutput: ProcessFileOutput | null
-  downloadUrl: string | null
-  staleOutput: boolean
+  exportResult: ExportResult | null
   onScrubAndVerify: () => void
   onResetFile: () => void
 }
@@ -115,22 +87,14 @@ export function RedactWorkspace({
   pdfHandle,
   hasTextLayer,
   pdfContentRisks = [],
-  flattenPdf,
-  onFlattenPdfChange,
-  watermark,
-  onWatermarkChange,
+  exportOptions,
+  onExportOptionsChange,
   redactions,
   onRedactionsChange,
-  anonymousFileName,
-  onAnonymousFileNameChange,
-  customOutputStem,
-  onCustomOutputStemChange,
   effectiveDownloadFileName,
   processing,
   exportProgress,
-  processedOutput,
-  downloadUrl,
-  staleOutput,
+  exportResult,
   onScrubAndVerify,
   onResetFile,
 }: RedactWorkspaceProps) {
@@ -146,15 +110,10 @@ export function RedactWorkspace({
   const [page, setPage] = useState(0)
   const [zoom, setZoom] = useState<ZoomSetting>('fit')
   const [selectedBoxIdx, setSelectedBoxIdx] = useState<number | null>(null)
-  const [drag, setDrag] = useState<{ start: Point; current: Point; origin: Point } | null>(null)
-  const [resize, setResize] = useState<Resize | null>(null)
-  const [moveDrag, setMoveDrag] = useState<MoveDrag | null>(null)
+  const [interaction, setInteraction] = useState<BoxInteraction>(null)
   const [tool, setTool] = useState<Tool>('draw')
   const [spaceHeld, setSpaceHeld] = useState(false)
   const [panning, setPanning] = useState(false)
-  const [copiedOutput, setCopiedOutput] = useState<ProcessFileOutput | null>(null)
-  const [copyingImage, setCopyingImage] = useState(false)
-  const copyTimerRef = useRef<number | null>(null)
   const viewportRef = useRef<HTMLDivElement>(null)
   const hoveringRef = useRef(false)
   const panRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
@@ -162,16 +121,6 @@ export function RedactWorkspace({
   const panMode = tool === 'move' || spaceHeld
   const [history, setHistory] = useState<Redactions[]>([])
   const [canvasAspect, setCanvasAspect] = useState<{ width: number; height: number } | null>(null)
-
-  const copiedImage = processedOutput !== null && copiedOutput === processedOutput && !staleOutput
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current)
-      }
-    }
-  }, [])
 
   const commitRedactions = useCallback(
     (next: Redactions) => {
@@ -184,8 +133,7 @@ export function RedactWorkspace({
   const goToPage = useCallback((nextPage: number) => {
     setPage(nextPage)
     setPageRenderError(false)
-    setMoveDrag(null)
-    setResize(null)
+    setInteraction(null)
     setSelectedBoxIdx(null)
   }, [])
 
@@ -194,8 +142,7 @@ export function RedactWorkspace({
   const handleUndo = useCallback(() => {
     const previous = history[history.length - 1]
     if (!previous) return
-    setMoveDrag(null)
-    setResize(null)
+    setInteraction(null)
     const changed = Array.from({ length: pageCount }, (_, i) => i).filter(
       (i) => JSON.stringify(redactions[i] ?? []) !== JSON.stringify(previous[i] ?? []),
     )
@@ -296,46 +243,11 @@ export function RedactWorkspace({
 
   const pageBoxes: Box[] = redactions[page] ?? []
   const totalBoxes = countBoxes(redactions)
-  const normalizedWatermark = normalizeWatermark(watermark)
+  const normalizedWatermark = normalizeWatermark(exportOptions.watermark)
   const hasWatermark = normalizedWatermark.length > 0
   const effectiveFlatten =
-    isPdf && (totalBoxes > 0 || flattenPdf || requiresFlatten || hasWatermark)
+    isPdf && (totalBoxes > 0 || exportOptions.flattenPdf || requiresFlatten || hasWatermark)
   const selectedBox = selectedBoxIdx !== null ? pageBoxes[selectedBoxIdx] : undefined
-
-  const handleCopyCleanImage = async () => {
-    if (!processedOutput || copyingImage) return
-    setCopyingImage(true)
-    let bitmap: ImageBitmap | null = null
-    const canvas = document.createElement('canvas')
-    try {
-      bitmap = await createImageBitmap(processedOutput.blob)
-      canvas.width = bitmap.width
-      canvas.height = bitmap.height
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      ctx.drawImage(bitmap, 0, 0)
-      const pngBlob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, 'image/png'),
-      )
-      if (!pngBlob) return
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })])
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current)
-      }
-      setCopiedOutput(processedOutput)
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null
-        setCopiedOutput(null)
-      }, 1800)
-    } catch {
-      // Swallow clipboard permission errors gracefully.
-    } finally {
-      bitmap?.close()
-      canvas.width = 0
-      canvas.height = 0
-      setCopyingImage(false)
-    }
-  }
 
   const repeatBoxOnAllPages = useCallback(() => {
     if (!isPdf || pageCount <= 1 || !selectedBox) return
@@ -360,8 +272,7 @@ export function RedactWorkspace({
       const updated = current.filter((_, i) => i !== idx)
       const next = { ...redactions, [page]: updated }
       commitRedactions(next)
-      setMoveDrag(null)
-      setResize(null)
+      setInteraction(null)
       setSelectedBoxIdx(null)
     },
     [commitRedactions, page, redactions],
@@ -384,9 +295,7 @@ export function RedactWorkspace({
       }
 
       if (e.key === 'Escape') {
-        setDrag(null)
-        setResize(null)
-        setMoveDrag(null)
+        setInteraction(null)
         setSelectedBoxIdx(null)
         return
       }
@@ -394,7 +303,7 @@ export function RedactWorkspace({
       if (!e.metaKey && !e.ctrlKey && !e.altKey) {
         const key = e.key.toLowerCase()
         if (key === 'd' || key === 'm') {
-          setDrag(null)
+          setInteraction(null)
           setTool(key === 'd' ? 'draw' : 'move')
           return
         }
@@ -480,14 +389,14 @@ export function RedactWorkspace({
     pointInRect(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY)
 
   const finishDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drag) return
+    if (interaction?.kind !== 'draw') return
     const end = readPoint(e)
     const travelled = Math.max(
-      Math.abs(e.clientX - drag.origin.x),
-      Math.abs(e.clientY - drag.origin.y),
+      Math.abs(e.clientX - interaction.origin.x),
+      Math.abs(e.clientY - interaction.origin.y),
     )
-    const box = travelled < CLICK_SLOP_PX ? null : normalizeBox(drag.start, end)
-    setDrag(null)
+    const box = travelled < CLICK_SLOP_PX ? null : normalizeBox(interaction.start, end)
+    setInteraction(null)
 
     if (box) {
       const nextPageBoxes = [...pageBoxes, box]
@@ -508,12 +417,18 @@ export function RedactWorkspace({
     setSelectedBoxIdx(hitIndex)
   }
 
-  const dragPreview = drag ? normalizeBox(drag.start, drag.current) : null
+  const dragPreview =
+    interaction?.kind === 'draw' ? normalizeBox(interaction.start, interaction.current) : null
 
   // Ignore a resize or move whose box was deleted or undone mid-drag.
-  const liveResize = resize && pageBoxes[resize.idx] === resize.original ? resize : null
+  const liveResize =
+    interaction?.kind === 'resize' && pageBoxes[interaction.idx] === interaction.original
+      ? interaction
+      : null
   const liveMove =
-    !liveResize && moveDrag && pageBoxes[moveDrag.idx] === moveDrag.original ? moveDrag : null
+    interaction?.kind === 'move' && pageBoxes[interaction.idx] === interaction.original
+      ? interaction
+      : null
   const displayBoxes = liveResize
     ? pageBoxes.map((b, i) => (i === liveResize.idx ? liveResize.draft : b))
     : liveMove
@@ -539,7 +454,8 @@ export function RedactWorkspace({
     e.stopPropagation()
     e.currentTarget.setPointerCapture(e.pointerId)
     const pt = pointInRect(canvas.getBoundingClientRect(), e.clientX, e.clientY)
-    setMoveDrag({
+    setInteraction({
+      kind: 'move',
       idx: selectedBoxIdx,
       original,
       draft: original,
@@ -549,25 +465,25 @@ export function RedactWorkspace({
 
   const moveMoveDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     const canvas = canvasRef.current
-    if (!moveDrag || !canvas) return
+    if (interaction?.kind !== 'move' || !canvas) return
     const pt = pointInRect(canvas.getBoundingClientRect(), e.clientX, e.clientY)
-    const maxX = Math.max(0, 1 - moveDrag.original.w)
-    const maxY = Math.max(0, 1 - moveDrag.original.h)
-    const x = Math.min(maxX, Math.max(0, pt.x - moveDrag.offset.x))
-    const y = Math.min(maxY, Math.max(0, pt.y - moveDrag.offset.y))
-    setMoveDrag({
-      ...moveDrag,
+    const maxX = Math.max(0, 1 - interaction.original.w)
+    const maxY = Math.max(0, 1 - interaction.original.h)
+    const x = Math.min(maxX, Math.max(0, pt.x - interaction.offset.x))
+    const y = Math.min(maxY, Math.max(0, pt.y - interaction.offset.y))
+    setInteraction({
+      ...interaction,
       draft: {
         x,
         y,
-        w: moveDrag.original.w,
-        h: moveDrag.original.h,
+        w: interaction.original.w,
+        h: interaction.original.h,
       },
     })
   }
 
   const finishMoveDrag = () => {
-    setMoveDrag(null)
+    setInteraction(null)
     if (!liveMove) return
     if (liveMove.draft.x === liveMove.original.x && liveMove.draft.y === liveMove.original.y) {
       return
@@ -586,7 +502,8 @@ export function RedactWorkspace({
     const west = corner.endsWith('w')
     const north = corner.startsWith('n')
     const rect = canvas.getBoundingClientRect()
-    setResize({
+    setInteraction({
+      kind: 'resize',
       idx: selectedBoxIdx,
       original,
       draft: original,
@@ -603,19 +520,19 @@ export function RedactWorkspace({
 
   const moveResize = (e: React.PointerEvent<HTMLDivElement>) => {
     const canvas = canvasRef.current
-    if (!resize || !canvas) return
+    if (interaction?.kind !== 'resize' || !canvas) return
     const point = pointInRect(
       canvas.getBoundingClientRect(),
-      e.clientX - resize.grab.x,
-      e.clientY - resize.grab.y,
+      e.clientX - interaction.grab.x,
+      e.clientY - interaction.grab.y,
     )
     // Too small to be a box: keep the last valid shape.
-    const draft = normalizeBox(resize.anchor, point)
-    if (draft) setResize({ ...resize, draft })
+    const draft = normalizeBox(interaction.anchor, point)
+    if (draft) setInteraction({ ...interaction, draft })
   }
 
   const finishResize = () => {
-    setResize(null)
+    setInteraction(null)
     if (!liveResize || liveResize.draft === liveResize.original) return
     commitRedactions({ ...redactions, [page]: displayBoxes })
   }
@@ -632,8 +549,6 @@ export function RedactWorkspace({
       ? { maxWidth: '100%' }
       : { width: `${Math.round((canvasAspect.width * zoom) / 100)}px` }
 
-  const outputExt = isPdf ? '.pdf' : '.jpg'
-
   return (
     <Card className="flex flex-col">
       <CardHeader className="gap-3 border-b border-line pb-4">
@@ -648,7 +563,7 @@ export function RedactWorkspace({
               type="button"
               data-testid="mode-flatten-btn"
               disabled={processing}
-              onClick={() => onFlattenPdfChange(true)}
+              onClick={() => onExportOptionsChange({ flattenPdf: true })}
               className={cn(
                 'flex cursor-pointer flex-col items-start rounded-lg border p-3 text-left text-xs transition-colors',
                 effectiveFlatten
@@ -669,7 +584,7 @@ export function RedactWorkspace({
               type="button"
               data-testid="mode-scrub-only-btn"
               disabled={processing || requiresFlatten || hasWatermark}
-              onClick={() => onFlattenPdfChange(false)}
+              onClick={() => onExportOptionsChange({ flattenPdf: false })}
               className={cn(
                 'flex flex-col items-start rounded-lg border p-3 text-left text-xs transition-colors',
                 requiresFlatten || hasWatermark
@@ -681,7 +596,7 @@ export function RedactWorkspace({
               )}
             >
               <span className="flex items-center gap-1.5 font-semibold text-ink">
-                <Sparkles className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                <FileText className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                 <span>{m.workspace.scrubOnlyCardTitle}</span>
               </span>
               <span className="mt-1 text-[11px] leading-relaxed text-ink-soft">
@@ -702,18 +617,18 @@ export function RedactWorkspace({
         <div
           data-testid="processing-mode-banner"
           className={cn(
-            'flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs',
+            'flex items-start gap-2 rounded-md border-l-2 bg-subtle/50 px-3 py-2 text-xs',
             totalBoxes > 0 || effectiveFlatten
-              ? 'border-ink/20 bg-subtle text-ink'
-              : 'border-line bg-subtle/60 text-ink-soft',
+              ? 'border-l-accent text-ink'
+              : 'border-l-line-strong text-ink-soft',
           )}
         >
           {totalBoxes > 0 ? (
-            <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" aria-hidden="true" />
+            <EyeOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-ink" aria-hidden="true" />
           ) : effectiveFlatten ? (
-            <Layers className="mt-0.5 h-4 w-4 shrink-0 text-accent-ink" aria-hidden="true" />
+            <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-ink" aria-hidden="true" />
           ) : (
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
+            <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
           )}
           <div className="flex-1">
             {totalBoxes > 0 ? (
@@ -872,8 +787,7 @@ export function RedactWorkspace({
               disabled={pageBoxes.length === 0 || processing}
               onClick={() => {
                 commitRedactions({ ...redactions, [page]: [] })
-                setMoveDrag(null)
-                setResize(null)
+                setInteraction(null)
                 setSelectedBoxIdx(null)
               }}
             >
@@ -888,8 +802,7 @@ export function RedactWorkspace({
               disabled={totalBoxes === 0 || processing}
               onClick={() => {
                 commitRedactions({})
-                setMoveDrag(null)
-                setResize(null)
+                setInteraction(null)
                 setSelectedBoxIdx(null)
               }}
             >
@@ -992,14 +905,19 @@ export function RedactWorkspace({
                 if (processing || renderStatus !== 'ready') return
                 e.currentTarget.setPointerCapture(e.pointerId)
                 const start = readPoint(e)
-                setDrag({ start, current: start, origin: { x: e.clientX, y: e.clientY } })
+                setInteraction({
+                  kind: 'draw',
+                  start,
+                  current: start,
+                  origin: { x: e.clientX, y: e.clientY },
+                })
               }}
               onPointerMove={(e) => {
-                if (!drag) return
-                setDrag({ ...drag, current: readPoint(e) })
+                if (interaction?.kind !== 'draw') return
+                setInteraction({ ...interaction, current: readPoint(e) })
               }}
               onPointerUp={finishDrag}
-              onPointerCancel={() => setDrag(null)}
+              onPointerCancel={() => setInteraction(null)}
             />
 
             <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -1044,7 +962,7 @@ export function RedactWorkspace({
                   onPointerDown={startMoveDrag}
                   onPointerMove={moveMoveDrag}
                   onPointerUp={finishMoveDrag}
-                  onPointerCancel={() => setMoveDrag(null)}
+                  onPointerCancel={() => setInteraction(null)}
                 />
               )}
 
@@ -1067,7 +985,7 @@ export function RedactWorkspace({
                     onPointerDown={(e) => startResize(e, corner)}
                     onPointerMove={moveResize}
                     onPointerUp={finishResize}
-                    onPointerCancel={() => setResize(null)}
+                    onPointerCancel={() => setInteraction(null)}
                   >
                     <span className="h-3 w-3 rounded-xs border-2 border-accent bg-white" />
                   </div>
@@ -1126,183 +1044,20 @@ export function RedactWorkspace({
           </div>
         )}
 
-        {/* Optional Diagonal Watermark */}
-        <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-subtle/50 p-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="watermark-input" className="font-medium text-ink">
-              {m.workspace.watermarkLabel}
-            </label>
-            <div className="flex min-w-48 flex-1 items-center rounded-md border border-line bg-surface px-2.5 py-1 focus-within:ring-2 focus-within:ring-accent/50">
-              <input
-                id="watermark-input"
-                type="text"
-                data-testid="watermark-input"
-                value={watermark}
-                disabled={processing}
-                onChange={(e) => onWatermarkChange(e.target.value)}
-                placeholder={m.workspace.watermarkPlaceholder}
-                maxLength={MAX_WATERMARK_LENGTH}
-                className="w-full bg-transparent text-xs text-ink outline-none placeholder:text-muted"
-              />
-            </div>
-          </div>
-          <p className="text-[11px] text-ink-soft">
-            {isPdf ? m.workspace.watermarkHintPdf : m.workspace.watermarkHintImage}
-          </p>
-        </div>
-
-        {/* Filename Privacy Controls */}
-        <div className="flex flex-col gap-2.5 rounded-lg border border-line bg-subtle/50 p-3 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink">
-              <input
-                type="checkbox"
-                data-testid="anonymous-filename-toggle"
-                checked={anonymousFileName}
-                onChange={(e) => onAnonymousFileNameChange(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-line-strong accent-ink"
-              />
-              <span>{m.workspace.hideOriginalFilename}</span>
-            </label>
-            <span className="font-mono text-[11px] text-muted">
-              {m.workspace.savingAs}{' '}
-              <strong className="text-ink">{effectiveDownloadFileName}</strong>
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="output-stem-input" className="text-ink-soft">
-              {m.workspace.customNameLabel}
-            </label>
-            <div className="flex min-w-48 flex-1 items-center rounded-md border border-line bg-surface px-2.5 py-1 focus-within:ring-2 focus-within:ring-accent/50">
-              <input
-                id="output-stem-input"
-                type="text"
-                data-testid="output-stem-input"
-                value={customOutputStem}
-                onChange={(e) => onCustomOutputStemChange(e.target.value)}
-                placeholder={effectiveDownloadFileName.replace(/\.(pdf|jpg)$/i, '')}
-                maxLength={80}
-                className="w-full bg-transparent font-mono text-xs text-ink outline-none placeholder:text-muted"
-              />
-              <span className="ml-1 font-mono text-xs text-muted">{outputExt}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Primary Action Footer */}
-        <div className="flex flex-col gap-3 border-t border-line pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              size="lg"
-              data-testid="scrub-verify-btn"
-              disabled={processing || renderStatus !== 'ready'}
-              onClick={onScrubAndVerify}
-            >
-              {processing ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  <span>
-                    {exportProgress && exportProgress.total > 1
-                      ? m.workspace.processingPageProgress(
-                          exportProgress.current,
-                          exportProgress.total,
-                        )
-                      : m.workspace.processingButton}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <FileCheck2 className="h-4 w-4" aria-hidden="true" />
-                  <span>
-                    {totalBoxes > 0
-                      ? m.workspace.burnRedactionsButton(totalBoxes)
-                      : effectiveFlatten
-                        ? m.workspace.flattenButton
-                        : m.workspace.scrubButton}
-                  </span>
-                </>
-              )}
-            </Button>
-
-            {processedOutput && downloadUrl && !staleOutput && (
-              <>
-                <Button asChild variant="accent" size="lg">
-                  <a
-                    data-testid="download-clean-btn"
-                    href={downloadUrl}
-                    download={effectiveDownloadFileName}
-                  >
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                    <span>{m.workspace.downloadVerifiedCopy}</span>
-                  </a>
-                </Button>
-
-                {!isPdf &&
-                  typeof navigator !== 'undefined' &&
-                  typeof navigator.clipboard?.write === 'function' &&
-                  typeof ClipboardItem !== 'undefined' && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="lg"
-                      data-testid="copy-clean-image-btn"
-                      disabled={copyingImage}
-                      onClick={() => void handleCopyCleanImage()}
-                    >
-                      {copiedImage ? (
-                        <>
-                          <Check className="h-4 w-4 text-success" aria-hidden="true" />
-                          <span>{m.workspace.copiedImage}</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-4 w-4" aria-hidden="true" />
-                          <span>{m.workspace.copyImage}</span>
-                        </>
-                      )}
-                    </Button>
-                  )}
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {staleOutput && <Badge tone="warning">{m.workspace.staleWarning}</Badge>}
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="reset-file-btn"
-              disabled={processing}
-              onClick={onResetFile}
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{m.workspace.resetButton}</span>
-            </Button>
-          </div>
-        </div>
-
-        {processedOutput && downloadUrl && !staleOutput && (
-          <div className="flex flex-col items-start justify-between gap-2 rounded-lg border border-line bg-subtle/40 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center">
-            <div>
-              <p className="font-medium text-ink">{m.workspace.vaultPostDownloadPrompt}</p>
-              <p className="mt-0.5 text-[11px] text-muted">{m.workspace.vaultPostDownloadNote}</p>
-            </div>
-            <Button asChild variant="outline" size="sm" className="shrink-0">
-              <a
-                data-testid="post-download-vault-link"
-                href={VAULT_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <span>{m.workspace.vaultPostDownloadLink}</span>
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </a>
-            </Button>
-          </div>
-        )}
+        <ExportControls
+          isPdf={isPdf}
+          renderReady={renderStatus === 'ready'}
+          totalBoxes={totalBoxes}
+          effectiveFlatten={effectiveFlatten}
+          exportOptions={exportOptions}
+          onExportOptionsChange={onExportOptionsChange}
+          effectiveDownloadFileName={effectiveDownloadFileName}
+          processing={processing}
+          exportProgress={exportProgress}
+          exportResult={exportResult}
+          onScrubAndVerify={onScrubAndVerify}
+          onResetFile={onResetFile}
+        />
       </CardContent>
     </Card>
   )
