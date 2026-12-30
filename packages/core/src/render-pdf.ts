@@ -1,10 +1,23 @@
-import { DEFAULT_MAX_PDF_PAGES, type PdfjsWorkerSrc, type Redactions } from './types.js'
+import {
+  DEFAULT_MAX_PDF_PAGES,
+  MAX_SEARCH_MATCHES,
+  MIN_SEARCH_QUERY_LENGTH,
+  type PdfTextMatch,
+  type PdfjsWorkerSrc,
+  type Redactions,
+} from './types.js'
 import { loadPdfLib } from './pdf-lib-loader.js'
 import { loadPdfjs } from './pdfjs-loader.js'
 import { buildImagePdf, type ImagePage } from './image-pdf.js'
 import { hasPdfTextLayer, inspectPdf } from './inspect-pdf.js'
 import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact.js'
 import { PdfProcessError, isEncryptedPdfBytes, isEncryptedPdfError } from './scrub-pdf.js'
+import {
+  extractPageTextRuns,
+  findMatchesInPageRuns,
+  type PageTextRun,
+  type RawTextItem,
+} from './search-pdf.js'
 import { stripJpegMetadata } from './strip-jpeg.js'
 import { drawWatermark } from './watermark.js'
 
@@ -26,6 +39,8 @@ export type PdfHandle = {
     maxSide: number,
     targetCanvas?: HTMLCanvasElement,
   ): Promise<{ width: number; height: number; canvas: HTMLCanvasElement }>
+  /** Searches extracted page text across all pages, caching text runs per page. */
+  searchText(query: string): Promise<PdfTextMatch[]>
   destroy(): Promise<void>
 }
 
@@ -148,6 +163,36 @@ async function openPdfInternal(
     return run
   }
 
+  const textRunsCache = new Map<number, PageTextRun[]>()
+  const textRunsInFlight = new Map<number, Promise<PageTextRun[]>>()
+
+  const getPageTextRuns = async (index: number): Promise<PageTextRun[]> => {
+    const cached = textRunsCache.get(index)
+    if (cached) return cached
+    const existing = textRunsInFlight.get(index)
+    if (existing) return existing
+
+    const promise = (async () => {
+      const page = await pdf.getPage(index + 1)
+      try {
+        const viewport = page.getViewport({ scale: 1 })
+        const textContent = await page.getTextContent()
+        const rawItems = textContent.items.filter(
+          (item): item is typeof item & RawTextItem => 'str' in item,
+        )
+        const runs = extractPageTextRuns(rawItems, viewport)
+        textRunsCache.set(index, runs)
+        return runs
+      } finally {
+        textRunsInFlight.delete(index)
+        page.cleanup()
+      }
+    })()
+
+    textRunsInFlight.set(index, promise)
+    return promise
+  }
+
   return {
     pageCount: pdf.numPages,
     renderPageWithPoints,
@@ -155,7 +200,20 @@ async function openPdfInternal(
       const { width, height, canvas } = await renderPageWithPoints(index, maxSide, targetCanvas)
       return { width, height, canvas }
     },
+    async searchText(query) {
+      if (query.trim().length < MIN_SEARCH_QUERY_LENGTH) return []
+      const matches: PdfTextMatch[] = []
+      for (let index = 0; index < pdf.numPages; index++) {
+        const remaining = MAX_SEARCH_MATCHES - matches.length
+        if (remaining <= 0) break
+        const runs = await getPageTextRuns(index)
+        matches.push(...findMatchesInPageRuns(index, runs, query, remaining))
+      }
+      return matches
+    },
     async destroy() {
+      textRunsCache.clear()
+      textRunsInFlight.clear()
       await task.destroy()
     },
   }
@@ -166,6 +224,7 @@ export async function openPdf(bytes: Uint8Array, options: OpenPdfOptions = {}): 
   return {
     pageCount: handle.pageCount,
     renderPage: handle.renderPage,
+    searchText: handle.searchText,
     destroy: handle.destroy,
   }
 }
