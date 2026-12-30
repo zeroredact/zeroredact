@@ -120,6 +120,18 @@ export const en = {
     applyToAllPages: 'Apply to all pages',
     clearPage: 'Clear page',
     clearAll: 'Clear all',
+    searchAriaLabel: 'Find text in PDF',
+    searchPlaceholder: 'Find text to redact…',
+    searchClearAriaLabel: 'Clear search',
+    searchSearching: 'Searching…',
+    searchNoMatches: 'No matches',
+    searchNoTextLayer: 'No selectable text',
+    searchManyMatches: (limit: number) => `${limit}+ matches`,
+    searchMatchSummary: (matches: number, pages: number) =>
+      `${matches} ${matches === 1 ? 'match' : 'matches'} on ${pages} ${pages === 1 ? 'page' : 'pages'}`,
+    searchBoxMatches: (count: number) => (count === 1 ? 'Box 1 match' : `Box ${count} matches`),
+    searchAllBoxed: 'All boxed',
+    searchGoToPage: (pageNumber: number) => `Go to page ${pageNumber}`,
     renderingPreview: 'Rendering local preview…',
     renderError: 'Preview could not be rendered for this file.',
     canvasAriaLabel: (fileName: string, pageNumber: number, pageCount: number) =>

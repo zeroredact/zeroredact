@@ -18,3 +18,11 @@ export {
   sanitizeFileStem,
 } from './process-file.js'
 export { MAX_WATERMARK_LENGTH, drawWatermark, normalizeWatermark } from './watermark.js'
+export {
+  extractPageTextRuns,
+  findMatchesInPageRuns,
+  multiplyTransform,
+  type PageTextRun,
+  type PageViewportLike,
+  type RawTextItem,
+} from './search-pdf.js'

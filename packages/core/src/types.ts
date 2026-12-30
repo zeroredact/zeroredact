@@ -45,6 +45,15 @@ export const MAX_IMAGE_SIDE = 3072
 /** Minimum fractional width/height (`1%` of page) for a drawn redaction box; smaller drags are ignored as stray clicks. */
 export const MIN_BOX = 0.01
 
+/** Minimum trimmed character length required to run PDF text search. */
+export const MIN_SEARCH_QUERY_LENGTH = 2
+
+/** Maximum trimmed character length accepted by PDF text search. */
+export const MAX_SEARCH_QUERY_LENGTH = 120
+
+/** Maximum total matches returned across a PDF document search. */
+export const MAX_SEARCH_MATCHES = 200
+
 export const isImageMime = (mime: SupportedMime): mime is SupportedImageMime =>
   mime !== 'application/pdf'
 
@@ -59,6 +68,16 @@ export type Box = {
   y: number
   w: number
   h: number
+}
+
+/** Single case-insensitive PDF text search hit mapped to normalized page coordinates. */
+export interface PdfTextMatch {
+  /** 0-based page index (`0 .. pageCount - 1`). */
+  page: number
+  /** Matched text snippet. */
+  text: string
+  /** Normalized `[0..1]` top-left-origin bounding box covering the match. */
+  box: Box
 }
 
 /**

@@ -9,10 +9,12 @@ import {
   Hand,
   Layers,
   Loader2,
+  Search,
   ShieldAlert,
   SquareDashed,
   Trash2,
   Undo2,
+  X,
   ZoomIn,
 } from 'lucide-react'
 import { ExportControls, type ExportOptions, type ExportResult } from '~/components/ExportControls'
@@ -21,6 +23,9 @@ import { Card, CardContent, CardHeader } from '~/components/ui/card'
 import { useI18n } from '~/i18n/context'
 import { cn } from '~/lib/utils'
 import {
+  MAX_SEARCH_MATCHES,
+  MAX_SEARCH_QUERY_LENGTH,
+  MIN_SEARCH_QUERY_LENGTH,
   countBoxes,
   isImageMime,
   normalizeBox,
@@ -30,6 +35,7 @@ import {
   type Box,
   type PdfContentRisk,
   type PdfHandle,
+  type PdfTextMatch,
   type Redactions,
   type SupportedMime,
 } from '@zeroredact/core'
@@ -45,6 +51,15 @@ function boxesMatch(a: Box, b: Box): boolean {
     Math.abs(a.y - b.y) <= REPEAT_BOX_TOLERANCE &&
     Math.abs(a.w - b.w) <= REPEAT_BOX_TOLERANCE &&
     Math.abs(a.h - b.h) <= REPEAT_BOX_TOLERANCE
+  )
+}
+
+function boxCovers(outer: Box, inner: Box): boolean {
+  return (
+    outer.x <= inner.x + REPEAT_BOX_TOLERANCE &&
+    outer.y <= inner.y + REPEAT_BOX_TOLERANCE &&
+    outer.x + outer.w >= inner.x + inner.w - REPEAT_BOX_TOLERANCE &&
+    outer.y + outer.h >= inner.y + inner.h - REPEAT_BOX_TOLERANCE
   )
 }
 
@@ -121,6 +136,9 @@ export function RedactWorkspace({
   const panMode = tool === 'move' || spaceHeld
   const [history, setHistory] = useState<Redactions[]>([])
   const [canvasAspect, setCanvasAspect] = useState<{ width: number; height: number } | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchMatches, setSearchMatches] = useState<PdfTextMatch[]>([])
+  const [searching, setSearching] = useState(false)
 
   const commitRedactions = useCallback(
     (next: Redactions) => {
@@ -241,6 +259,35 @@ export function RedactWorkspace({
     }
   }, [isPdf, page, renderStatus])
 
+  useEffect(() => {
+    if (!isPdf || renderStatus !== 'ready') return
+    const trimmed = searchQuery.trim()
+    if (trimmed.length < MIN_SEARCH_QUERY_LENGTH) return
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      const handle = pdfRef.current
+      if (!handle) return
+      setSearching(true)
+      void handle
+        .searchText(trimmed)
+        .then((results) => {
+          if (!cancelled) setSearchMatches(results)
+        })
+        .catch(() => {
+          if (!cancelled) setSearchMatches([])
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false)
+        })
+    }, 150)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [isPdf, renderStatus, searchQuery])
+
   const pageBoxes: Box[] = redactions[page] ?? []
   const totalBoxes = countBoxes(redactions)
   const normalizedWatermark = normalizeWatermark(exportOptions.watermark)
@@ -248,6 +295,32 @@ export function RedactWorkspace({
   const effectiveFlatten =
     isPdf && (totalBoxes > 0 || exportOptions.flattenPdf || requiresFlatten || hasWatermark)
   const selectedBox = selectedBoxIdx !== null ? pageBoxes[selectedBoxIdx] : undefined
+
+  const hasSearchQuery = searchQuery.trim().length >= MIN_SEARCH_QUERY_LENGTH
+  const visibleMatches = hasSearchQuery ? searchMatches : []
+  const matchedPageCount = new Set(visibleMatches.map((match) => match.page)).size
+  const unboxedMatches = visibleMatches.filter((match) => {
+    const existing = redactions[match.page] ?? []
+    return !existing.some((b) => boxesMatch(b, match.box) || boxCovers(b, match.box))
+  })
+  const pageHighlights = unboxedMatches.filter((match) => match.page === page)
+
+  const boxAllSearchMatches = () => {
+    if (!isPdf || unboxedMatches.length === 0) return
+    const next: Redactions = { ...redactions }
+    for (const match of unboxedMatches) {
+      const existing = next[match.page] ?? []
+      if (!existing.some((b) => boxesMatch(b, match.box) || boxCovers(b, match.box))) {
+        next[match.page] = [...existing, { ...match.box }]
+      }
+    }
+    const boxedCurrentPage = unboxedMatches.some((match) => match.page === page)
+    if (!boxedCurrentPage) {
+      goToPage(unboxedMatches[0]!.page)
+    }
+    setInteraction(null)
+    commitRedactions(next)
+  }
 
   const repeatBoxOnAllPages = useCallback(() => {
     if (!isPdf || pageCount <= 1 || !selectedBox) return
@@ -845,6 +918,113 @@ export function RedactWorkspace({
             })}
           </div>
         )}
+
+        {isPdf && renderStatus === 'ready' && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+            <div className="flex min-w-52 flex-1 items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-accent/50">
+              <Search className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />
+              <input
+                type="text"
+                data-testid="pdf-search-input"
+                aria-label={m.workspace.searchAriaLabel}
+                value={searchQuery}
+                disabled={processing}
+                maxLength={MAX_SEARCH_QUERY_LENGTH}
+                placeholder={m.workspace.searchPlaceholder}
+                onChange={(e) => {
+                  const next = e.target.value
+                  setSearchQuery(next)
+                  if (next.trim().length < MIN_SEARCH_QUERY_LENGTH) {
+                    setSearchMatches([])
+                    setSearching(false)
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && searchQuery.length > 0) {
+                    e.preventDefault()
+                    setSearchQuery('')
+                    setSearchMatches([])
+                    setSearching(false)
+                    return
+                  }
+                  if (e.key === 'Enter' && visibleMatches.length > 0) {
+                    e.preventDefault()
+                    if (!visibleMatches.some((match) => match.page === page)) {
+                      goToPage(visibleMatches[0]!.page)
+                    }
+                  }
+                }}
+                className="w-full bg-transparent text-xs text-ink outline-none placeholder:text-muted"
+              />
+              {searchQuery.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="pdf-search-clear-btn"
+                  aria-label={m.workspace.searchClearAriaLabel}
+                  disabled={processing}
+                  onClick={() => {
+                    setSearchQuery('')
+                    setSearchMatches([])
+                    setSearching(false)
+                  }}
+                  className="cursor-pointer rounded p-0.5 text-muted transition-colors hover:bg-subtle hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {hasSearchQuery && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span data-testid="pdf-search-summary" className="text-xs text-ink-soft">
+                  {searching
+                    ? m.workspace.searchSearching
+                    : visibleMatches.length === 0
+                      ? hasTextLayer === false
+                        ? m.workspace.searchNoTextLayer
+                        : m.workspace.searchNoMatches
+                      : visibleMatches.length >= MAX_SEARCH_MATCHES
+                        ? m.workspace.searchManyMatches(MAX_SEARCH_MATCHES)
+                        : m.workspace.searchMatchSummary(visibleMatches.length, matchedPageCount)}
+                </span>
+
+                {!searching && visibleMatches.length > 0 && unboxedMatches.length > 0 && (
+                  <>
+                    {!visibleMatches.some((match) => match.page === page) && (
+                      <button
+                        type="button"
+                        data-testid="pdf-search-jump-btn"
+                        onClick={() => goToPage(visibleMatches[0]!.page)}
+                        className="cursor-pointer text-xs font-medium text-accent-ink underline underline-offset-2 hover:text-ink"
+                      >
+                        {m.workspace.searchGoToPage(visibleMatches[0]!.page + 1)}
+                      </button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      data-testid="pdf-search-box-all-btn"
+                      disabled={processing}
+                      onClick={boxAllSearchMatches}
+                    >
+                      <span>{m.workspace.searchBoxMatches(unboxedMatches.length)}</span>
+                    </Button>
+                  </>
+                )}
+
+                {!searching && visibleMatches.length > 0 && unboxedMatches.length === 0 && (
+                  <span
+                    data-testid="pdf-search-all-boxed"
+                    className="text-xs font-medium text-success"
+                  >
+                    {m.workspace.searchAllBoxed}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4 pt-5">
@@ -931,6 +1111,16 @@ export function RedactWorkspace({
                   </span>
                 </div>
               )}
+
+              {pageHighlights.map((match, idx) => (
+                <div
+                  key={`${match.page}-${idx}-${match.box.x}-${match.box.y}`}
+                  aria-hidden="true"
+                  data-testid="pdf-search-highlight"
+                  style={boxStyle(match.box)}
+                  className="pointer-events-none absolute rounded-[2px] border-2 border-accent/80 bg-accent/15"
+                />
+              ))}
 
               {displayBoxes.map((box, idx) => {
                 const selected = idx === selectedBoxIdx
