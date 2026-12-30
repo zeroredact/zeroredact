@@ -9,7 +9,6 @@ import type { MetadataCategory, PdfContentRiskCode, TextLayerStatus } from '@zer
 export const en = {
   common: {
     brandName: 'ZeroRedact',
-    freeEdition: '100% Local',
     appTitle: 'ZeroRedact — Local PDF & Photo Redactor',
     languageLabel: 'Language',
   },
@@ -19,7 +18,7 @@ export const en = {
     statusOffline: 'Offline',
     statusCacheReady: 'Ready offline',
     verifyButton: 'How to verify',
-    loadAnotherFile: 'Load Another File',
+    loadAnotherFile: 'Change file',
     singlePhoto: 'Single photo',
     pagesCount: (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`,
   },
@@ -46,19 +45,18 @@ export const en = {
   },
   dropzone: {
     unableToLoad: 'Unable to load file',
-    ariaLabel: 'Drop a single photo or PDF here, or press Enter to browse files',
+    ariaLabel:
+      'Drop a single photo or PDF here, paste from clipboard (Cmd/Ctrl+V), or press Enter to browse files',
     inspecting: 'Inspecting file locally…',
     prompt: 'Drop a photo or PDF here, or click to browse',
-    subtitle:
-      'Processed 100% inside your browser tab. Nothing is uploaded or stored on any server.',
-    singleFileBadge: '1 file at a time',
-    pdfLimitBadge: (pages: number) => `PDF up to ${pages} pages`,
-    imageLimitBadge: (mb: number) => `JPEG, PNG, WebP up to ${mb} MB`,
-    testInstantlyLabel: 'Test instantly:',
+    subtitle: 'Or paste from clipboard (Cmd/Ctrl+V). Processed locally in your browser tab.',
+    limitsSummary: (pages: number, mb: number) =>
+      `1 file at a time · PDF up to ${pages} pages · JPEG, PNG, WebP up to ${mb} MB`,
+    testInstantlyLabel: 'Try a sample:',
     testInstantlyDesc:
       'Load a synthetic file with planted GPS, camera EXIF, and hidden PDF metadata.',
-    samplePhotoBtn: 'Try Sample Photo (GPS + EXIF)',
-    samplePdfBtn: 'Try Sample PDF (2-Page Statement)',
+    samplePhotoBtn: 'Sample photo',
+    samplePdfBtn: 'Sample PDF',
   },
   pro: {
     title: 'Need 50–200 page PDFs or expiring, revocable share links?',
@@ -74,16 +72,18 @@ export const en = {
   },
   workspace: {
     strategyGroupAriaLabel: 'PDF processing strategy',
-    flattenCardTitle: 'Flatten Pages to Pixels (Safer)',
+    flattenCardTitle: 'Flatten to images',
     flattenCardDesc:
       'Rasterizes all pages into flat images. Destroys hidden layers, cropped margins, OCR text, and text under existing black boxes.',
-    scrubOnlyCardTitle: 'Metadata Scrub Only (Keep Vector Text)',
+    scrubOnlyCardTitle: 'Scrub metadata only',
     scrubOnlyCardUnavailable:
       'Unavailable: PDF has optional content layers (/OCProperties) that require flattening.',
     scrubOnlyUnavailableEncrypted:
       'Unavailable: this PDF is encrypted. Flattening makes an unencrypted image copy.',
     scrubOnlyUnavailableAnnotations:
       'Unavailable: it would erase form entries, signatures or markup. Flatten keeps them visible.',
+    scrubOnlyUnavailableWatermark:
+      'Unavailable: adding a pixel-burned watermark requires flattening pages to pixels.',
     scrubOnlyCardDesc:
       'Strips metadata & embedded JPEG EXIF while keeping crisp text. Keeps text under prior shapes & crops.',
     modePixelRedactTitle: (boxes: number) =>
@@ -117,8 +117,9 @@ export const en = {
     toolMove: 'Move',
     toolMoveTitle: 'Drag to move around the preview (M, or hold Space)',
     undo: 'Undo',
-    clearPage: 'Clear Page',
-    clearAll: 'Clear All',
+    applyToAllPages: 'Apply to all pages',
+    clearPage: 'Clear page',
+    clearAll: 'Clear all',
     renderingPreview: 'Rendering local preview…',
     renderError: 'Preview could not be rendered for this file.',
     canvasAriaLabel: (fileName: string, pageNumber: number, pageCount: number) =>
@@ -126,33 +127,42 @@ export const en = {
     boxesOnPage: (count: number, pageNumber: number) =>
       `${count} redaction ${count === 1 ? 'box' : 'boxes'} on page ${pageNumber}`,
     interactionHints:
-      'Drag to redact · Move tool (M), Space-drag or middle-drag to pan · Click a box to resize by its corners or press Backspace to delete · ⌘Z / Ctrl+Z to undo',
+      'Drag to redact · Move tool (M), Space-drag or middle-drag to pan · Click a box to move, resize its corners, or press Backspace to delete · ⌘Z / Ctrl+Z to undo',
     touchHints:
-      'Drag with one finger to redact · Pick Move to scroll or pinch-zoom · Tap a box to resize it by its corners · Use × to delete',
+      'Drag with one finger to redact · Pick Move to scroll or pinch-zoom · Tap a box to move or resize its corners · Use × to delete',
     boxesListAriaLabel: 'Redaction boxes on current page',
     boxLabel: (index: number) => `Box ${index}`,
     removeBoxAriaLabel: (index: number) => `Remove redaction box ${index}`,
     hideOriginalFilename: 'Hide original filename (prevents leaking names/SSNs in filename)',
     savingAs: 'Saving as:',
     customNameLabel: 'Custom name (optional):',
-    processingButton: 'Scrubbing & Verifying Bytes…',
+    watermarkLabel: 'Watermark (optional):',
+    watermarkPlaceholder: 'e.g. Copy for Landlord X — Dec 2026',
+    watermarkHintImage: 'Burned diagonally into pixels under any redaction boxes.',
+    watermarkHintPdf:
+      'Burned diagonally into pixels under any redaction boxes. Flattens pages to pixels.',
+    processingButton: 'Verifying…',
+    processingPageProgress: (current: number, total: number) =>
+      `Flattening page ${current} of ${total}…`,
     burnRedactionsButton: (boxes: number) =>
-      `Burn ${boxes} ${boxes === 1 ? 'Redaction' : 'Redactions'} & Verify`,
-    flattenButton: 'Flatten Pages & Verify Clean Copy',
-    scrubButton: 'Scrub Metadata & Verify Clean Copy',
-    downloadVerifiedCopy: 'Download Verified Copy',
+      boxes === 1 ? 'Apply 1 redaction' : `Apply ${boxes} redactions`,
+    flattenButton: 'Flatten & verify',
+    scrubButton: 'Scrub & verify',
+    downloadVerifiedCopy: 'Download',
+    copyImage: 'Copy image',
+    copiedImage: 'Copied',
     staleWarning: 'Settings changed — re-verify to unlock download',
-    resetButton: 'Start Over / New File',
+    resetButton: 'Reset',
     processingStopped: 'Processing stopped',
     vaultPostDownloadPrompt: 'Need to send this via an expiring, revocable link instead of email?',
     vaultPostDownloadLink: 'Open ZeroRedact Vault',
     vaultPostDownloadNote: 'Opens vault.zeroredact.com in a new tab. Your file stays local.',
   },
   report: {
-    verifiedCleanBadge: 'Allowlist Byte Check: Verified Clean',
+    verifiedCleanBadge: 'Verified clean',
     itemsRemoved: (removed: number, remaining: number) =>
       `${removed} ${removed === 1 ? 'item' : 'items'} removed → ${remaining} remaining`,
-    afterTitle: 'Before vs. After Privacy Proof',
+    afterTitle: 'Verified output',
     afterDesc:
       'Output bytes passed verification (strict container allowlist for images and flattened/redacted PDFs; structural and forbidden-metadata checks for scrubbed PDFs) and metadata re-parsing before download was enabled.',
     downloadFilenameLabel: 'Download Filename',
@@ -171,14 +181,14 @@ export const en = {
     zeroMetadataDetected: '0 metadata tags detected',
     sensitiveTagsCount: (count: number) =>
       `${count} high-sensitivity PII / tracking ${count === 1 ? 'tag' : 'tags'}`,
-    beforeTitle: 'Original File Metadata ("Before")',
+    beforeTitle: 'Detected metadata',
     beforeScanPrefix: 'Byte-level scan of',
     revisionsLabel: 'Revisions:',
     embeddedJpegsLabel: 'Embedded JPEGs w/ EXIF:',
     textLayerLabel: 'Text Layer:',
     textLayerPresent: 'Present (selectable)',
     textLayerNone: 'None detected',
-    hazardsBannerTitle: 'Hidden PDF Content Hazards Detected — Flatten Pages Recommended',
+    hazardsBannerTitle: 'Hidden content detected — flattening recommended',
     cleanInputNote:
       'No EXIF, GPS, XMP, author tags, or hidden revisions were found in this file. You can still flatten pages or draw pixel-burned redaction boxes.',
     nonAllowlistedSegment: (detail: string) =>

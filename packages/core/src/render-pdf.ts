@@ -6,6 +6,7 @@ import { hasPdfTextLayer, inspectPdf } from './inspect-pdf.js'
 import { JPEG_REDACT_PAD_PX, boxToPixels } from './redact.js'
 import { PdfProcessError, isEncryptedPdfBytes, isEncryptedPdfError } from './scrub-pdf.js'
 import { stripJpegMetadata } from './strip-jpeg.js'
+import { drawWatermark } from './watermark.js'
 
 // PDF rendering for preview, pixel-burned redaction (`redactPdf`), and zero-box page flattening.
 // Page indices across `PdfHandle.renderPage` and `Redactions` are strictly 0-based (`0 .. pageCount - 1`).
@@ -53,6 +54,8 @@ export interface RedactPdfOptions {
   maxPageSide?: number
   jpegQuality?: number
   pdfjsWorkerSrc?: PdfjsWorkerSrc
+  watermark?: string
+  onProgress?: (current: number, total: number) => void
 }
 
 async function openPdfInternal(
@@ -258,6 +261,7 @@ export async function redactPdf(
 
     const pages: ImagePage[] = []
     for (let index = 0; index < pdf.pageCount; index++) {
+      options.onProgress?.(index + 1, pdf.pageCount)
       const { canvas, width, height, widthPt, heightPt } = await pdf.renderPageWithPoints(
         index,
         maxPageSide,
@@ -265,6 +269,7 @@ export async function redactPdf(
       try {
         const context = canvas.getContext('2d')
         if (!context) throw new Error('2D canvas context is unavailable.')
+        drawWatermark(context, width, height, options.watermark)
         context.fillStyle = '#000'
         for (const box of redactions[index] ?? []) {
           const r = boxToPixels(box, width, height, JPEG_REDACT_PAD_PX)

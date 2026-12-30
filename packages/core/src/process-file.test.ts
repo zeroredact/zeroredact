@@ -10,7 +10,27 @@ import {
 } from './process-file.js'
 import { PLANTED, buildDirtyPdf, buildEncryptedPdf, buildJpeg, buildPng } from './test-fixtures.js'
 
+const { loadPdfjsMock } = vi.hoisted(() => ({
+  loadPdfjsMock: {
+    override: null as null | (() => Promise<unknown>),
+  },
+}))
+
+vi.mock('./pdfjs-loader.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./pdfjs-loader.js')>()
+  return {
+    ...actual,
+    loadPdfjs: async (options?: Parameters<typeof actual.loadPdfjs>[0]) => {
+      if (loadPdfjsMock.override) {
+        return (await loadPdfjsMock.override()) as Awaited<ReturnType<typeof actual.loadPdfjs>>
+      }
+      return actual.loadPdfjs(options)
+    },
+  }
+})
+
 afterEach(() => {
+  loadPdfjsMock.override = null
   vi.unstubAllGlobals()
 })
 
@@ -273,5 +293,183 @@ describe('processFile execution & verification', () => {
       { style: '#fff', rect: [0, 0, 400, 200] },
       { style: '#000', rect: [98, 98, 204, 54] },
     ])
+  })
+
+  it('draws image watermark after drawImage and before #000 redaction boxes', async () => {
+    const cleanEncodedJpeg = buildJpeg()
+    const ops: string[] = []
+    let fillStyle = '#000'
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        set fillStyle(v: string) {
+          fillStyle = v
+        },
+        get fillStyle() {
+          return fillStyle
+        },
+        strokeStyle: '#000',
+        lineWidth: 1,
+        font: '',
+        textAlign: 'start',
+        textBaseline: 'alphabetic',
+        save: () => ops.push('save'),
+        restore: () => ops.push('restore'),
+        translate: () => undefined,
+        rotate: () => undefined,
+        measureText: (t: string) => ({ width: t.length * 10 }),
+        strokeText: (t: string) => ops.push(`strokeText:${t}`),
+        fillText: (t: string) => ops.push(`fillText:${t}`),
+        fillRect: () => ops.push(`fillRect:${fillStyle}`),
+        drawImage: () => ops.push('drawImage'),
+      }),
+      toBlob: (cb: (blob: Blob | null) => void, type: string) => {
+        cb(new Blob([cleanEncodedJpeg], { type }))
+      },
+    }
+
+    vi.stubGlobal('createImageBitmap', async () => ({
+      width: 400,
+      height: 200,
+      close: () => undefined,
+    }))
+    vi.stubGlobal('document', {
+      createElement: () => fakeCanvas,
+    })
+
+    const dirtyPhoto = new File([buildJpeg({ exif: true })], 'receipt.jpg', {
+      type: 'image/jpeg',
+    })
+    const res = await processFile(dirtyPhoto, {
+      watermark: '  PRIVATE\nCOPY  ',
+      redactions: { 0: [{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }] },
+    })
+
+    expect(res.ok).toBe(true)
+    const drawImageIdx = ops.indexOf('drawImage')
+    const firstWatermarkIdx = ops.indexOf('fillText:PRIVATE COPY')
+    const redactIdx = ops.lastIndexOf('fillRect:#000')
+    expect(drawImageIdx).toBeGreaterThan(-1)
+    expect(firstWatermarkIdx).toBeGreaterThan(drawImageIdx)
+    expect(redactIdx).toBeGreaterThan(firstWatermarkIdx)
+  })
+
+  it('flattens PDFs when watermark is set (even with 0 boxes), fires onProgress per page, and burns watermark before #000 boxes', async () => {
+    const cleanEncodedJpeg = buildJpeg()
+    const pageOps: string[][] = []
+    let fillStyle = '#000'
+
+    loadPdfjsMock.override = async () => ({
+      AnnotationMode: { ENABLE: 1 },
+      getDocument: () => ({
+        promise: Promise.resolve({
+          numPages: 2,
+          getPage: async () => ({
+            getViewport: ({ scale }: { scale: number }) => ({
+              width: 200 * scale,
+              height: 150 * scale,
+            }),
+            render: ({ canvasContext }: { canvasContext: CanvasRenderingContext2D }) => {
+              canvasContext.fillRect(10, 10, 50, 20)
+              return { promise: Promise.resolve() }
+            },
+            cleanup: () => undefined,
+          }),
+        }),
+        destroy: async () => undefined,
+      }),
+    })
+
+    const createCanvas = () => {
+      const currentOps: string[] = []
+      pageOps.push(currentOps)
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          set fillStyle(v: string) {
+            fillStyle = v
+          },
+          get fillStyle() {
+            return fillStyle
+          },
+          strokeStyle: '#000',
+          lineWidth: 1,
+          font: '',
+          textAlign: 'start',
+          textBaseline: 'alphabetic',
+          save: () => currentOps.push('save'),
+          restore: () => currentOps.push('restore'),
+          translate: () => undefined,
+          rotate: () => undefined,
+          measureText: (t: string) => ({ width: t.length * 10 }),
+          strokeText: (t: string) => currentOps.push(`strokeText:${t}`),
+          fillText: (t: string) => currentOps.push(`fillText:${t}`),
+          fillRect: () => currentOps.push(`fillRect:${fillStyle}`),
+        }),
+        toBlob: (cb: (blob: Blob | null) => void, type: string) => {
+          cb(new Blob([cleanEncodedJpeg], { type }))
+        },
+      }
+      return canvas
+    }
+
+    vi.stubGlobal('document', {
+      createElement: (tag: string) => {
+        if (tag === 'canvas') return createCanvas()
+        throw new Error(`Unexpected element ${tag}`)
+      },
+    })
+
+    const dirtyPdf = new File([await buildDirtyPdf({ pages: 2 })], 'contract.pdf', {
+      type: 'application/pdf',
+    })
+
+    const flattenProgress: Array<[number, number]> = []
+    const flattenedRes = await processFile(dirtyPdf, {
+      watermark: 'CONFIDENTIAL',
+      onProgress: (current, total) => flattenProgress.push([current, total]),
+    })
+
+    expect(flattenedRes.ok).toBe(true)
+    if (!flattenedRes.ok) return
+    expect(flattenedRes.mode).toBe('flatten_clean')
+    expect(flattenedRes.fileName).toBe('contract-flattened.pdf')
+    expect(flattenedRes.pageCount).toBe(2)
+    expect(flattenedRes.redactionBoxCount).toBe(0)
+    expect(flattenedRes.after.textLayerStatus).toBe('removed_flattened')
+    expect(flattenProgress).toEqual([
+      [1, 2],
+      [2, 2],
+    ])
+    expect(pageOps).toHaveLength(2)
+    for (const ops of pageOps) {
+      expect(ops).toContain('fillText:CONFIDENTIAL')
+      expect(ops).not.toContain('fillRect:#000')
+    }
+
+    // Now test pixel_redact mode with watermark + redaction box on page 1 (0-indexed)
+    pageOps.length = 0
+    const redactProgress: Array<[number, number]> = []
+    const redactRes = await processFile(dirtyPdf, {
+      watermark: 'FOR REVIEW',
+      redactions: { 0: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1 }] },
+      onProgress: (current, total) => redactProgress.push([current, total]),
+    })
+
+    expect(redactRes.ok).toBe(true)
+    if (!redactRes.ok) return
+    expect(redactRes.mode).toBe('pixel_redact')
+    expect(redactRes.redactionBoxCount).toBe(1)
+    expect(redactProgress).toEqual([
+      [1, 2],
+      [2, 2],
+    ])
+    const page0Ops = pageOps[0] ?? []
+    const wmIdx = page0Ops.lastIndexOf('fillText:FOR REVIEW')
+    const boxIdx = page0Ops.lastIndexOf('fillRect:#000')
+    expect(wmIdx).toBeGreaterThan(-1)
+    expect(boxIdx).toBeGreaterThan(wmIdx)
   })
 })

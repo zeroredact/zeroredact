@@ -17,6 +17,7 @@ import { redactPdf } from './render-pdf.js'
 import { PdfProcessError, scrubPdf } from './scrub-pdf.js'
 import { stripImage } from './strip-image.js'
 import { validateInputBytes, type ValidateInputResult } from './validate.js'
+import { normalizeWatermark } from './watermark.js'
 
 export { validateInputBytes, type ValidateInputResult }
 
@@ -124,6 +125,7 @@ export async function processFile(
         redactions: pageBoxes,
         maxImageSide: options.maxImageSide,
         jpegQuality: options.imageJpegQuality,
+        watermark: options.watermark,
       })
     } catch {
       return {
@@ -197,8 +199,13 @@ export async function processFile(
 
   // PDF pipeline
   const redactionBoxCount = countBoxes(redactions)
+  const hasWatermark = normalizeWatermark(options.watermark).length > 0
   const mode: ProcessingMode =
-    redactionBoxCount > 0 ? 'pixel_redact' : options.flattenPdf ? 'flatten_clean' : 'scrub_only'
+    redactionBoxCount > 0
+      ? 'pixel_redact'
+      : options.flattenPdf || hasWatermark
+        ? 'flatten_clean'
+        : 'scrub_only'
   const fileName = buildOutputFileName(sourceName, 'application/pdf', mode, {
     anonymousFileName: options.anonymousFileName,
     outputStem: options.outputStem,
@@ -283,6 +290,8 @@ export async function processFile(
       maxPageSide: options.maxPdfPageSide,
       jpegQuality: options.pdfJpegQuality,
       pdfjsWorkerSrc: options.pdfjsWorkerSrc,
+      watermark: options.watermark,
+      onProgress: options.onProgress,
     })
     if (sniffMime(flattened.bytes) !== 'application/pdf') {
       return {

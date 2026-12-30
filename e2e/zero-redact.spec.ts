@@ -425,7 +425,7 @@ test.describe('ZeroRedact — E2E, Worker HTTP CSP, Offline & Security Suite', (
     await page.getByTestId('scrub-verify-btn').click()
     const afterPanel = page.getByTestId('after-report-panel')
     await expect(afterPanel).toBeVisible()
-    await expect(afterPanel).toContainText('Allowlist Byte Check: Verified Clean')
+    await expect(afterPanel).toContainText('Verified clean')
     await expect(afterPanel).toContainText('0 remaining')
 
     const uiSha256 = (await page.getByTestId('output-sha256').innerText()).trim()

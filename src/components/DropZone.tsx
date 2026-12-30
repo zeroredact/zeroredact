@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react'
 import { AlertCircle, FileSpreadsheet, FileUp, Image as ImageIcon, Loader2 } from 'lucide-react'
-import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent } from '~/components/ui/card'
 import { useI18n } from '~/i18n/context'
@@ -122,11 +121,9 @@ export function DropZone({
             </p>
             <p className="mt-1 max-w-md text-xs text-ink-soft">{m.dropzone.subtitle}</p>
 
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-              <Badge tone="neutral">{m.dropzone.singleFileBadge}</Badge>
-              <Badge tone="neutral">{m.dropzone.pdfLimitBadge(FREE_MAX_PDF_PAGES)}</Badge>
-              <Badge tone="neutral">{m.dropzone.imageLimitBadge(MAX_FILE_MB)}</Badge>
-            </div>
+            <p className="mt-4 text-xs text-muted">
+              {m.dropzone.limitsSummary(FREE_MAX_PDF_PAGES, MAX_FILE_MB)}
+            </p>
           </div>
 
           <div className="mt-5 flex flex-col justify-between gap-3 rounded-lg border border-line bg-subtle/70 px-4 py-3 sm:flex-row sm:items-center">

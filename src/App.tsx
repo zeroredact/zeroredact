@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, EyeOff, FileCheck, Lock, RotateCcw } from 'lucide-react'
 import { DropZone } from '~/components/DropZone'
+import type { ExportOptions, ExportResult } from '~/components/ExportControls'
 import { MetadataReportPanel } from '~/components/MetadataReportPanel'
 import { ProFeedback } from '~/components/ProFeedback'
 import { RedactWorkspace } from '~/components/RedactWorkspace'
@@ -22,20 +23,28 @@ import {
   inspectImage,
   inspectPdf,
   isImageMime,
+  normalizeWatermark,
   openPdf,
   processFile,
   validateInputBytes,
   type BeforeMetadataSummary,
   type OutputMime,
   type PdfHandle,
-  type PrivacyDiffReport,
   type ProcessFileErrorReason,
-  type ProcessFileOutput,
   type ProcessingMode,
   type Redactions,
   type SupportedMime,
 } from '@zeroredact/core'
 import { createSampleDirtyPdf, createSampleDirtyPhoto } from '~/lib/sample-files'
+
+export type { ExportOptions, ExportResult }
+
+const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
+  flattenPdf: false,
+  watermark: '',
+  anonymousFileName: true,
+  customOutputStem: '',
+}
 
 interface LoadedDocument {
   loadId: number
@@ -105,22 +114,38 @@ function renderUiError(err: UiError, m: Messages, locale: Locale): string {
   }
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el =
+    target instanceof HTMLElement ? target : target instanceof Node ? target.parentElement : null
+  if (!el) return false
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return true
+  return el.isContentEditable
+}
+
+function extractClipboardFiles(data: DataTransfer | null): File[] {
+  if (!data) return []
+  const direct = Array.from(data.files)
+  if (direct.length > 0) return direct
+  const items = data.items ? Array.from(data.items) : []
+  return items
+    .filter((item) => item.kind === 'file')
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null)
+}
+
 export function App() {
   const { availableLocales, locale, m, setLocale } = useI18n()
   const [busyLoading, setBusyLoading] = useState(false)
   const [processing, setProcessing] = useState(false)
+  const [exportProgress, setExportProgress] = useState<{ current: number; total: number } | null>(
+    null,
+  )
   const [uiError, setUiError] = useState<UiError | null>(null)
 
   const [doc, setDoc] = useState<LoadedDocument | null>(null)
   const [redactions, setRedactions] = useState<Redactions>({})
-  const [flattenPdf, setFlattenPdf] = useState(false)
-  const [anonymousFileName, setAnonymousFileName] = useState(true)
-  const [customOutputStem, setCustomOutputStem] = useState('')
-
-  const [processedOutput, setProcessedOutput] = useState<ProcessFileOutput | null>(null)
-  const [privacyReport, setPrivacyReport] = useState<PrivacyDiffReport | null>(null)
-  const [downloadUrl, setDownloadUrl] = useState<string | null>(null)
-  const [staleOutput, setStaleOutput] = useState(false)
+  const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS)
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null)
 
   // Keep refs to active byte buffers and PDF handle so reset/replace/unmount can release them cleanly.
   const docBytesRef = useRef<Uint8Array | null>(null)
@@ -151,22 +176,16 @@ export function App() {
   }, [doc])
 
   useEffect(() => {
-    outBytesRef.current = processedOutput?.bytes ?? null
-  }, [processedOutput])
+    outBytesRef.current = exportResult?.output.bytes ?? null
+  }, [exportResult])
 
-  // Revoke object URL whenever replaced or unmounted.
+  // Revoke object URL whenever replaced, marked stale, reset, or unmounted.
   useEffect(() => {
+    const url = exportResult?.url
     return () => {
-      if (downloadUrl) URL.revokeObjectURL(downloadUrl)
+      if (url) URL.revokeObjectURL(url)
     }
-  }, [downloadUrl])
-
-  const clearOutputUrl = useCallback(() => {
-    setDownloadUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev)
-      return null
-    })
-  }, [])
+  }, [exportResult?.url])
 
   const zeroActiveBuffers = useCallback(() => {
     if (docBytesRef.current) {
@@ -181,18 +200,14 @@ export function App() {
 
   const resetAll = useCallback(() => {
     destroyActivePdfHandle()
-    clearOutputUrl()
     zeroActiveBuffers()
     setDoc(null)
     setRedactions({})
-    setFlattenPdf(false)
-    setAnonymousFileName(true)
-    setCustomOutputStem('')
-    setProcessedOutput(null)
-    setPrivacyReport(null)
-    setStaleOutput(false)
+    setExportOptions(DEFAULT_EXPORT_OPTIONS)
+    setExportProgress(null)
+    setExportResult(null)
     setUiError(null)
-  }, [clearOutputUrl, destroyActivePdfHandle, zeroActiveBuffers])
+  }, [destroyActivePdfHandle, zeroActiveBuffers])
 
   const loadSingleFile = useCallback(
     async (file: File) => {
@@ -279,15 +294,11 @@ export function App() {
 
         destroyActivePdfHandle()
         pdfHandleRef.current = pdfHandle
-        clearOutputUrl()
         zeroActiveBuffers()
-        setProcessedOutput(null)
-        setPrivacyReport(null)
-        setStaleOutput(false)
+        setExportResult(null)
         setRedactions({})
-        setFlattenPdf(hasRisks)
-        setAnonymousFileName(true)
-        setCustomOutputStem('')
+        setExportOptions({ ...DEFAULT_EXPORT_OPTIONS, flattenPdf: hasRisks })
+        setExportProgress(null)
         setDoc((prev) => ({
           loadId: (prev?.loadId ?? 0) + 1,
           file,
@@ -305,7 +316,7 @@ export function App() {
         setBusyLoading(false)
       }
     },
-    [clearOutputUrl, destroyActivePdfHandle, zeroActiveBuffers],
+    [destroyActivePdfHandle, zeroActiveBuffers],
   )
 
   const handleFilesSelected = useCallback(
@@ -320,12 +331,22 @@ export function App() {
     [loadSingleFile],
   )
 
-  const markOutputStale = useCallback(() => {
-    if (processedOutput) {
-      clearOutputUrl()
-      setStaleOutput(true)
+  useEffect(() => {
+    if (busyLoading || processing) return
+    const onPaste = (e: ClipboardEvent) => {
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement)) return
+      const files = extractClipboardFiles(e.clipboardData)
+      if (files.length === 0) return
+      e.preventDefault()
+      handleFilesSelected(files)
     }
-  }, [clearOutputUrl, processedOutput])
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [busyLoading, handleFilesSelected, processing])
+
+  const markOutputStale = useCallback(() => {
+    setExportResult((prev) => (prev ? { ...prev, url: null, stale: true } : null))
+  }, [])
 
   const handleRedactionsChange = useCallback(
     (next: Redactions) => {
@@ -335,10 +356,12 @@ export function App() {
     [markOutputStale],
   )
 
-  const handleFlattenPdfChange = useCallback(
-    (next: boolean) => {
-      setFlattenPdf(next)
-      markOutputStale()
+  const updateExportOptions = useCallback(
+    (patch: Partial<ExportOptions>) => {
+      setExportOptions((prev) => ({ ...prev, ...patch }))
+      if ('flattenPdf' in patch || 'watermark' in patch) {
+        markOutputStale()
+      }
     },
     [markOutputStale],
   )
@@ -347,40 +370,49 @@ export function App() {
     doc && !isImageMime(doc.mime) ? 'application/pdf' : 'image/jpeg'
   const totalBoxes = countBoxes(redactions)
   const requiresFlatten = (doc?.before.pdfContentRisks ?? []).some((r) => r.requiresFlatten)
+  const hasWatermark = normalizeWatermark(exportOptions.watermark).length > 0
   const plannedMode: ProcessingMode =
     totalBoxes > 0
       ? 'pixel_redact'
-      : doc && !isImageMime(doc.mime) && (flattenPdf || requiresFlatten)
+      : doc &&
+          !isImageMime(doc.mime) &&
+          (exportOptions.flattenPdf || requiresFlatten || hasWatermark)
         ? 'flatten_clean'
         : 'scrub_only'
 
   const effectiveDownloadFileName = useMemo(() => {
-    const mode = processedOutput && !staleOutput ? processedOutput.mode : plannedMode
+    const mode = exportResult && !exportResult.stale ? exportResult.output.mode : plannedMode
     return buildOutputFileName(doc?.file.name, activeOutputMime, mode, {
-      anonymousFileName,
-      outputStem: customOutputStem.trim() ? customOutputStem : undefined,
+      anonymousFileName: exportOptions.anonymousFileName,
+      outputStem: exportOptions.customOutputStem.trim()
+        ? exportOptions.customOutputStem
+        : undefined,
     })
   }, [
     activeOutputMime,
-    anonymousFileName,
-    customOutputStem,
     doc?.file.name,
+    exportOptions.anonymousFileName,
+    exportOptions.customOutputStem,
+    exportResult,
     plannedMode,
-    processedOutput,
-    staleOutput,
   ])
 
   const handleScrubAndVerify = useCallback(async () => {
     if (!doc) return
     setProcessing(true)
+    setExportProgress(null)
     setUiError(null)
     try {
       const result = await processFile(doc.file, {
         redactions,
-        flattenPdf: flattenPdf || requiresFlatten,
+        flattenPdf: exportOptions.flattenPdf || requiresFlatten,
+        watermark: exportOptions.watermark.trim() || undefined,
+        onProgress: (current, total) => setExportProgress({ current, total }),
         fileName: doc.file.name,
-        anonymousFileName,
-        outputStem: customOutputStem.trim() ? customOutputStem : undefined,
+        anonymousFileName: exportOptions.anonymousFileName,
+        outputStem: exportOptions.customOutputStem.trim()
+          ? exportOptions.customOutputStem
+          : undefined,
       })
       if (!result.ok) {
         setUiError({
@@ -394,19 +426,14 @@ export function App() {
       const report = buildPrivacyReport(doc.before, result.after)
       const nextUrl = URL.createObjectURL(result.blob)
       if (outBytesRef.current) outBytesRef.current.fill(0)
-      setDownloadUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev)
-        return nextUrl
-      })
-      setProcessedOutput(result)
-      setPrivacyReport(report)
-      setStaleOutput(false)
+      setExportResult({ output: result, report, url: nextUrl, stale: false })
     } catch {
       setUiError({ kind: 'simple', key: 'unexpectedProcessError' })
     } finally {
+      setExportProgress(null)
       setProcessing(false)
     }
-  }, [anonymousFileName, customOutputStem, doc, flattenPdf, redactions, requiresFlatten])
+  }, [doc, exportOptions, redactions, requiresFlatten])
 
   const errorMessage = uiError ? renderUiError(uiError, m, locale) : null
 
@@ -426,14 +453,9 @@ export function App() {
               <circle cx="360" cy="256" r="40" fill="#EA580C" />
             </svg>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="text-base font-semibold tracking-tight text-ink">
-                  {m.common.brandName}
-                </span>
-                <Badge tone="neutral" className="text-[11px]">
-                  {m.common.freeEdition}
-                </Badge>
-              </div>
+              <span className="text-base font-semibold tracking-tight text-ink">
+                {m.common.brandName}
+              </span>
               <p className="hidden text-xs text-muted sm:block">{m.header.tagline}</p>
             </div>
           </div>
@@ -503,9 +525,9 @@ export function App() {
 
             <section
               aria-label={m.landing.guaranteesAriaLabel}
-              className="mt-6 grid gap-3 sm:grid-cols-3"
+              className="mt-7 grid gap-6 border-t border-line pt-5 sm:grid-cols-3"
             >
-              <div className="rounded-xl border border-line bg-surface p-4">
+              <div>
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <Lock className="h-4 w-4 text-success" aria-hidden="true" />
                   <span>{m.landing.cards.cspTitle}</span>
@@ -519,7 +541,7 @@ export function App() {
                 </p>
               </div>
 
-              <div className="rounded-xl border border-line bg-surface p-4">
+              <div>
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <EyeOff className="h-4 w-4 text-accent-ink" aria-hidden="true" />
                   <span>{m.landing.cards.pixelTitle}</span>
@@ -529,7 +551,7 @@ export function App() {
                 </p>
               </div>
 
-              <div className="rounded-xl border border-line bg-surface p-4">
+              <div>
                 <div className="flex items-center gap-2 text-xs font-semibold text-ink">
                   <FileCheck className="h-4 w-4 text-ink" aria-hidden="true" />
                   <span>{m.landing.cards.byteTitle}</span>
@@ -594,19 +616,14 @@ export function App() {
                   pdfHandle={doc.pdfHandle}
                   hasTextLayer={doc.before.hasTextLayer}
                   pdfContentRisks={doc.before.pdfContentRisks}
-                  flattenPdf={flattenPdf}
-                  onFlattenPdfChange={handleFlattenPdfChange}
+                  exportOptions={exportOptions}
+                  onExportOptionsChange={updateExportOptions}
                   redactions={redactions}
                   onRedactionsChange={handleRedactionsChange}
-                  anonymousFileName={anonymousFileName}
-                  onAnonymousFileNameChange={setAnonymousFileName}
-                  customOutputStem={customOutputStem}
-                  onCustomOutputStemChange={setCustomOutputStem}
                   effectiveDownloadFileName={effectiveDownloadFileName}
                   processing={processing}
-                  processedOutput={processedOutput}
-                  downloadUrl={downloadUrl}
-                  staleOutput={staleOutput}
+                  exportProgress={exportProgress}
+                  exportResult={exportResult}
                   onScrubAndVerify={() => void handleScrubAndVerify()}
                   onResetFile={resetAll}
                 />
@@ -615,8 +632,8 @@ export function App() {
               <div className="min-w-0 lg:col-span-5">
                 <MetadataReportPanel
                   before={doc.before}
-                  report={privacyReport}
-                  staleReport={staleOutput}
+                  report={exportResult?.report ?? null}
+                  staleReport={exportResult?.stale ?? false}
                   effectiveFileName={effectiveDownloadFileName}
                 />
               </div>
