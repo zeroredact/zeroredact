@@ -42,6 +42,25 @@ export const en = {
       byteBody:
         'Exported JPEGs and flattened/redacted PDFs are re-parsed against a strict container allowlist—and metadata-only PDFs pass structural and forbidden-metadata checks—before download unlocks.',
     },
+    faqTitle: 'Common questions',
+    faq: [
+      {
+        q: 'Why do black boxes in Preview or PDF editors still leak text?',
+        a: 'Drawing a rectangle in most viewers only places a shape on top of the text layer, leaving underlying text selectable and copyable. ZeroRedact rasterizes pages onto a canvas, burns solid black pixels directly into the image, and rebuilds an image-only PDF with zero fonts or text layers.',
+      },
+      {
+        q: 'How can I verify ZeroRedact never uploads my file?',
+        a: "Both the page and the PDF worker are served with HTTP Content-Security-Policy: connect-src 'none', blocking fetch, XHR, and WebSockets. Open your browser's DevTools Network tab while processing a file to confirm 0 requests, or switch on Airplane Mode once cached.",
+      },
+      {
+        q: 'When should I flatten pages vs. scrub metadata only?',
+        a: 'Scrub metadata only strips EXIF, XMP, author tags, and prior revisions while keeping crisp searchable text. Flatten to images rasterizes every page, which is safer for PDFs with hidden layers, cropped margins, invisible OCR text, forms, signatures, or pre-existing black boxes, and happens automatically whenever you draw redaction boxes or add a watermark.',
+      },
+      {
+        q: 'What are the file limits, and where does my file go?',
+        a: 'ZeroRedact processes 1 file at a time: JPEG, PNG, WebP, or PDF up to 25 pages and 25 MB, with images up to 50 MP. Everything stays strictly inside your browser tab memory, and active byte buffers are zeroed when you reset or load another file.',
+      },
+    ],
   },
   dropzone: {
     unableToLoad: 'Unable to load file',
