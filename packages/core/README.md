@@ -23,7 +23,27 @@ configurePdfjsWorker(async () => {
 const result = await processFile(file, {
   flattenPdf: true,
   anonymousFileName: true,
+  watermark: 'Copy for Landlord X — Dec 2026',
+  onProgress: (current, total) => {
+    console.log(`Flattening page ${current} of ${total}`)
+  },
 })
+```
+
+### Local PDF text search
+
+`openPdf()` returns a `PdfHandle` with `searchText(query)` for local, zero-AI text search across all pages (lazily caching extracted page text and returning normalized `[0..1]` `Box` coordinates ready for redaction):
+
+```ts
+import { openPdf } from '@zeroredact/core'
+
+const pdf = await openPdf(pdfBytes)
+try {
+  const matches = await pdf.searchText('4491-8820-3917')
+  // Each match has { page, text, box } with 0-based page index
+} finally {
+  await pdf.destroy()
+}
 ```
 
 ## Server-side validation usage
