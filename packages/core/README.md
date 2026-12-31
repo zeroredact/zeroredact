@@ -63,3 +63,7 @@ if (!check.ok) {
   throw new Error(check.message)
 }
 ```
+
+### Verification scope
+
+`verifyCleanBytes` checks magic-byte MIME type, container header dimensions, known metadata, single-revision PDF structure, forbidden PDF keys, and (when `requireFlattenedPdf: true`) the absence of font/text layers and detected content risks. It does **not** verify visual redaction completeness, and it is intended for privacy-first sharing or intake rather than KYC/fraud pipelines that require unmodified document metadata.

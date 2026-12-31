@@ -95,6 +95,9 @@ export function MetadataReportPanel({
     return m.risks[risk.code]()
   }
 
+  const isScrubOnlyPdf =
+    report?.after.mode === 'scrub_only' && report.after.mime === 'application/pdf'
+
   return (
     <div className="flex flex-col gap-5">
       {report && !staleReport && (
@@ -106,7 +109,9 @@ export function MetadataReportPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge tone="success">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{m.report.verifiedCleanBadge}</span>
+                <span>
+                  {isScrubOnlyPdf ? m.report.scrubbedMetadataBadge : m.report.verifiedCleanBadge}
+                </span>
               </Badge>
               <span className="text-xs font-medium text-success">
                 {m.report.itemsRemoved(
@@ -116,7 +121,9 @@ export function MetadataReportPanel({
               </span>
             </div>
             <CardTitle className="mt-1 text-base">{m.report.afterTitle}</CardTitle>
-            <CardDescription>{m.report.afterDesc}</CardDescription>
+            <CardDescription>
+              {isScrubOnlyPdf ? m.report.afterDescScrubOnly : m.report.afterDesc}
+            </CardDescription>
           </CardHeader>
 
           <CardContent className="flex flex-col gap-4">
