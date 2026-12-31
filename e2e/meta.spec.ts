@@ -86,3 +86,29 @@ test('static summary stays hidden on initial paint to prevent flash, then reveal
     await context.close()
   }
 })
+
+test('landing FAQ toggles via keyboard and click and hides once a file is loaded', async ({
+  page,
+}) => {
+  await page.goto('/')
+  const faq = page.getByTestId('landing-faq')
+  await expect(faq).toBeVisible()
+
+  const firstSummary = faq.locator('summary').first()
+  const firstAnswer = faq.locator('details > p').first()
+  await expect(firstAnswer).toBeHidden()
+
+  // Toggle open with keyboard Enter, then close with click.
+  await firstSummary.focus()
+  await firstSummary.press('Enter')
+  await expect(firstAnswer).toBeVisible()
+  await expect(firstAnswer).toContainText('image-only PDF')
+
+  await firstSummary.click()
+  await expect(firstAnswer).toBeHidden()
+
+  // Disappears once a file is loaded into the workspace.
+  await page.getByTestId('load-sample-photo').click()
+  await expect(page.getByTestId('redact-canvas')).toBeVisible()
+  await expect(faq).toHaveCount(0)
+})
