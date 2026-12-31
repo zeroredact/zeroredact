@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, EyeOff, FileCheck, Lock, RotateCcw } from 'lucide-react'
 import { DropZone } from '~/components/DropZone'
 import type { ExportOptions, ExportResult } from '~/components/ExportControls'
+import { LandingFaq } from '~/components/LandingFaq'
 import { MetadataReportPanel } from '~/components/MetadataReportPanel'
 import { ProFeedback } from '~/components/ProFeedback'
 import { RedactWorkspace } from '~/components/RedactWorkspace'
@@ -561,6 +562,8 @@ export function App() {
                 </p>
               </div>
             </section>
+
+            <LandingFaq />
           </div>
         ) : (
           <div className="flex flex-col gap-5">
