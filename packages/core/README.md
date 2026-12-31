@@ -4,7 +4,7 @@ Client-side metadata scrubbing, pixel-burned redaction, and fail-closed byte ver
 
 ## Entry points
 
-- **`@zeroredact/core`**: Full client-side pipeline (`processFile`, `scrubPdf`, `redactPdf`, `stripImage`, `openPdf`, `extractBeforeMetadata`, `configurePdfjsWorker`).
+- **`@zeroredact/core`**: Full client-side pipeline (`processFile`, `scrubPdf`, `redactPdf`, `stripImage`, `openPdf`, `extractBeforeMetadata`, `configurePdfjsWorker`) plus normalized box/redaction geometry and search-match helpers (`normalizeBox`, `pointInRect`, `boxToPixels`, `boxesMatch`, `boxCovers`, `hitTestBox`, `createDefaultBox`, `moveBox`, `resizeBox`, `repeatBoxOnPages`, `filterUnboxedMatches`, `applySearchMatches`, `findChangedPages`).
 - **`@zeroredact/core/verify`**: Server-safe validation and metadata inspection (`verifyCleanBytes`, `validateInputBytes`, `inspectImage`, `inspectPdf`, `scrubPdf`, `extractBeforeMetadata`) with zero `pdfjs-dist` or DOM dependencies.
 
 ## Client-side usage

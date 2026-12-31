@@ -26,12 +26,17 @@ import {
   MAX_SEARCH_MATCHES,
   MAX_SEARCH_QUERY_LENGTH,
   MIN_SEARCH_QUERY_LENGTH,
+  applySearchMatches,
   countBoxes,
+  filterUnboxedMatches,
+  findChangedPages,
+  hitTestBox,
   isImageMime,
   normalizeBox,
   normalizeWatermark,
   openPdf,
   pointInRect,
+  repeatBoxOnPages,
   type Box,
   type PdfContentRisk,
   type PdfHandle,
@@ -43,25 +48,6 @@ import {
 const PREVIEW_MAX_SIDE = 1100
 /** Pointer travel (CSS px) below which a press counts as a click, not a new box. */
 const CLICK_SLOP_PX = 6
-const REPEAT_BOX_TOLERANCE = 1e-4
-
-function boxesMatch(a: Box, b: Box): boolean {
-  return (
-    Math.abs(a.x - b.x) <= REPEAT_BOX_TOLERANCE &&
-    Math.abs(a.y - b.y) <= REPEAT_BOX_TOLERANCE &&
-    Math.abs(a.w - b.w) <= REPEAT_BOX_TOLERANCE &&
-    Math.abs(a.h - b.h) <= REPEAT_BOX_TOLERANCE
-  )
-}
-
-function boxCovers(outer: Box, inner: Box): boolean {
-  return (
-    outer.x <= inner.x + REPEAT_BOX_TOLERANCE &&
-    outer.y <= inner.y + REPEAT_BOX_TOLERANCE &&
-    outer.x + outer.w >= inner.x + inner.w - REPEAT_BOX_TOLERANCE &&
-    outer.y + outer.h >= inner.y + inner.h - REPEAT_BOX_TOLERANCE
-  )
-}
 
 type ZoomSetting = 'fit' | 100 | 150 | 200
 type Point = { x: number; y: number }
@@ -161,9 +147,7 @@ export function RedactWorkspace({
     const previous = history[history.length - 1]
     if (!previous) return
     setInteraction(null)
-    const changed = Array.from({ length: pageCount }, (_, i) => i).filter(
-      (i) => JSON.stringify(redactions[i] ?? []) !== JSON.stringify(previous[i] ?? []),
-    )
+    const changed = findChangedPages(redactions, previous, pageCount)
     if (changed.length > 0 && !changed.includes(page)) {
       goToPage(changed[0]!)
     } else {
@@ -299,21 +283,12 @@ export function RedactWorkspace({
   const hasSearchQuery = searchQuery.trim().length >= MIN_SEARCH_QUERY_LENGTH
   const visibleMatches = hasSearchQuery ? searchMatches : []
   const matchedPageCount = new Set(visibleMatches.map((match) => match.page)).size
-  const unboxedMatches = visibleMatches.filter((match) => {
-    const existing = redactions[match.page] ?? []
-    return !existing.some((b) => boxesMatch(b, match.box) || boxCovers(b, match.box))
-  })
+  const unboxedMatches = filterUnboxedMatches(visibleMatches, redactions)
   const pageHighlights = unboxedMatches.filter((match) => match.page === page)
 
   const boxAllSearchMatches = () => {
     if (!isPdf || unboxedMatches.length === 0) return
-    const next: Redactions = { ...redactions }
-    for (const match of unboxedMatches) {
-      const existing = next[match.page] ?? []
-      if (!existing.some((b) => boxesMatch(b, match.box) || boxCovers(b, match.box))) {
-        next[match.page] = [...existing, { ...match.box }]
-      }
-    }
+    const { redactions: next } = applySearchMatches(redactions, unboxedMatches)
     const boxedCurrentPage = unboxedMatches.some((match) => match.page === page)
     if (!boxedCurrentPage) {
       goToPage(unboxedMatches[0]!.page)
@@ -324,15 +299,7 @@ export function RedactWorkspace({
 
   const repeatBoxOnAllPages = useCallback(() => {
     if (!isPdf || pageCount <= 1 || !selectedBox) return
-    const next: Redactions = { ...redactions }
-    let changed = false
-    for (let p = 0; p < pageCount; p++) {
-      const existing = next[p] ?? []
-      if (!existing.some((b) => boxesMatch(b, selectedBox))) {
-        next[p] = [...existing, { ...selectedBox }]
-        changed = true
-      }
-    }
+    const { redactions: next, changed } = repeatBoxOnPages(redactions, selectedBox, pageCount)
     if (changed) {
       commitRedactions(next)
     }
@@ -479,15 +446,7 @@ export function RedactWorkspace({
     }
 
     // Short click or sliver: hit-test existing boxes from top-most to bottom-most for selection.
-    let hitIndex: number | null = null
-    for (let i = pageBoxes.length - 1; i >= 0; i--) {
-      const b = pageBoxes[i]!
-      if (end.x >= b.x && end.x <= b.x + b.w && end.y >= b.y && end.y <= b.y + b.h) {
-        hitIndex = i
-        break
-      }
-    }
-    setSelectedBoxIdx(hitIndex)
+    setSelectedBoxIdx(hitTestBox(pageBoxes, end))
   }
 
   const dragPreview =
