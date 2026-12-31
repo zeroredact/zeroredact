@@ -275,23 +275,27 @@ export function ExportControls({
       </div>
 
       {currentOutput && downloadUrl && !staleOutput && (
-        <div className="flex flex-col items-start justify-between gap-2 rounded-lg border border-line bg-subtle/40 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center">
-          <div>
-            <p className="font-medium text-ink">{m.workspace.vaultPostDownloadPrompt}</p>
-            <p className="mt-0.5 text-[11px] text-muted">{m.workspace.vaultPostDownloadNote}</p>
+        <>
+          <p className="text-[11px] leading-relaxed text-ink-soft">{m.workspace.sharingCopyNote}</p>
+
+          <div className="flex flex-col items-start justify-between gap-2 rounded-lg border border-line bg-subtle/40 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center">
+            <div>
+              <p className="font-medium text-ink">{m.workspace.vaultPostDownloadPrompt}</p>
+              <p className="mt-0.5 text-[11px] text-muted">{m.workspace.vaultPostDownloadNote}</p>
+            </div>
+            <Button asChild variant="outline" size="sm" className="shrink-0">
+              <a
+                data-testid="post-download-vault-link"
+                href={VAULT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>{m.workspace.vaultPostDownloadLink}</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            </Button>
           </div>
-          <Button asChild variant="outline" size="sm" className="shrink-0">
-            <a
-              data-testid="post-download-vault-link"
-              href={VAULT_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>{m.workspace.vaultPostDownloadLink}</span>
-              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
-          </Button>
-        </div>
+        </>
       )}
     </>
   )

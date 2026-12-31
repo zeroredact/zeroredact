@@ -38,9 +38,9 @@ export const en = {
       pixelTitle: 'Nothing Left Underneath',
       pixelBody:
         'Flatten or redact PDFs into image-only documents—destroying hidden layers, cropped margins, OCR text, and text under existing black boxes.',
-      byteTitle: 'Verified Clean Before Download',
+      byteTitle: 'Checked Before Download',
       byteBody:
-        'Exported JPEGs and flattened/redacted PDFs are re-parsed against a strict container allowlist—and metadata-only PDFs pass structural and forbidden-metadata checks—before download unlocks.',
+        'Exported files are re-parsed for known metadata, forbidden PDF structures, and remaining text layers before download unlocks.',
     },
     faqTitle: 'Common questions',
     faq: [
@@ -185,17 +185,22 @@ export const en = {
     staleWarning: 'Settings changed — re-verify to unlock download',
     resetButton: 'Reset',
     processingStopped: 'Processing stopped',
+    sharingCopyNote:
+      'Keep your original file. This export is a sharing copy—flattened pages are not searchable or editable, and portals that require unmodified originals (such as some banks or KYC checks) may reject altered files.',
     vaultPostDownloadPrompt: 'Need to send this via an expiring, revocable link instead of email?',
     vaultPostDownloadLink: 'Open ZeroRedact Vault',
     vaultPostDownloadNote: 'Opens vault.zeroredact.com in a new tab. Your file stays local.',
   },
   report: {
-    verifiedCleanBadge: 'Verified clean',
+    verifiedCleanBadge: 'No hidden data found',
+    scrubbedMetadataBadge: 'Known metadata removed',
     itemsRemoved: (removed: number, remaining: number) =>
       `${removed} ${removed === 1 ? 'item' : 'items'} removed → ${remaining} remaining`,
-    afterTitle: 'Verified output',
+    afterTitle: 'Output check',
     afterDesc:
-      'Output bytes passed verification (strict container allowlist for images and flattened/redacted PDFs; structural and forbidden-metadata checks for scrubbed PDFs) and metadata re-parsing before download was enabled.',
+      'No known metadata, forbidden structures, or selectable text layers were found on re-parse. Check every page to confirm all sensitive areas are covered.',
+    afterDescScrubOnly:
+      'Known metadata and embedded JPEG EXIF were removed while keeping selectable vector text. Check every page to confirm no sensitive content remains.',
     downloadFilenameLabel: 'Download Filename',
     sizeChangeLabel: 'Size Change',
     pdfRevisionsLabel: 'PDF Revisions',
@@ -223,7 +228,7 @@ export const en = {
     cleanInputNote:
       'No EXIF, GPS, XMP, author tags, or hidden revisions were found in this file. You can still flatten pages or draw pixel-burned redaction boxes.',
     nonAllowlistedSegment: (detail: string) =>
-      `Non-allowlisted container segment detected (${detail}). Scrubbing will strip it completely.`,
+      `Disallowed container metadata or structure detected (${detail}). Scrubbing will strip it.`,
     sensitiveBadge: 'Sensitive',
   },
   modal: {
@@ -288,7 +293,8 @@ export const en = {
     pdf_unreadable: 'This PDF could not be read. It may be corrupted or truncated.',
     image_decode_failed:
       'Could not decode this image in your browser. Choose a standard JPEG, PNG, or WebP file.',
-    verification_failed: 'Output verification failed strict allowlist checks. Download blocked.',
+    verification_failed:
+      'Output verification found remaining metadata or disallowed structures. Download blocked.',
     multiFileDrop: (count: number) =>
       `You dropped ${count} files. ZeroRedact processes 1 file at a time — please select a single photo or PDF.`,
     samplePhotoFailed: 'Could not generate sample photo.',
