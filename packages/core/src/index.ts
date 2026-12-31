@@ -1,6 +1,23 @@
 export * from './verify.js'
 export { configurePdfjsWorker, loadPdfjs } from './pdfjs-loader.js'
-export { JPEG_REDACT_PAD_PX, boxToPixels, countBoxes, normalizeBox, pointInRect } from './redact.js'
+export {
+  BOX_MATCH_TOLERANCE,
+  JPEG_REDACT_PAD_PX,
+  applySearchMatches,
+  boxCovers,
+  boxToPixels,
+  boxesMatch,
+  countBoxes,
+  createDefaultBox,
+  filterUnboxedMatches,
+  findChangedPages,
+  hitTestBox,
+  moveBox,
+  normalizeBox,
+  pointInRect,
+  repeatBoxOnPages,
+  resizeBox,
+} from './redact.js'
 export { buildImagePdf, type ImagePage } from './image-pdf.js'
 export { stripImage, type StripImageOptions, type StripImageResult } from './strip-image.js'
 export {

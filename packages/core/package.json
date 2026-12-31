@@ -1,6 +1,6 @@
 {
   "name": "@zeroredact/core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Client-side metadata scrubbing, pixel-burned redaction, and fail-closed byte verification for PDFs and images.",
   "license": "AGPL-3.0-only",
   "type": "module",
